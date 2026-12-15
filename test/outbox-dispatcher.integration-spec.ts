@@ -1,27 +1,31 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { INestApplication } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { getQueueToken } from '@nestjs/bullmq';
 import { Test } from '@nestjs/testing';
-import { Queue } from 'bullmq';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { environmentSchema } from '../src/config/env.validation';
 import { PrismaModule } from '../src/database/prisma.module';
 import { PrismaService } from '../src/database/prisma.service';
-import { MessagingModule } from '../src/modules/messaging/messaging.module';
-import { NOTIFICATIONS_QUEUE } from '../src/modules/messaging/messaging.constants';
-import { MessagingService, OrderNotificationJob } from '../src/modules/messaging/messaging.service';
+import { MessagingService } from '../src/modules/messaging/messaging.service';
 import { OutboxDispatcherService } from '../src/modules/messaging/outbox-dispatcher.service';
 
 describe('Outbox dispatcher (integration)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
-  let queue: Queue<OrderNotificationJob>;
   let dispatcher: OutboxDispatcherService;
   let configService: ConfigService;
-  let messagingService: MessagingService;
   let eventId: string | undefined;
   let previousDispatcherSetting: string | undefined;
+
+  const publishOutboxEvent = vi.fn().mockResolvedValue(undefined);
 
   beforeAll(async () => {
     previousDispatcherSetting = process.env.OUTBOX_DISPATCHER_ENABLED;
@@ -38,7 +42,13 @@ describe('Outbox dispatcher (integration)', () => {
           },
         }),
         PrismaModule,
-        MessagingModule,
+      ],
+      providers: [
+        OutboxDispatcherService,
+        {
+          provide: MessagingService,
+          useValue: { publishOutboxEvent },
+        },
       ],
     }).compile();
 
@@ -46,20 +56,17 @@ describe('Outbox dispatcher (integration)', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
-    queue = app.get<Queue<OrderNotificationJob>>(getQueueToken(NOTIFICATIONS_QUEUE));
     dispatcher = app.get(OutboxDispatcherService);
     configService = app.get(ConfigService);
-    messagingService = app.get(MessagingService);
   }, 30_000);
 
   afterEach(async () => {
-    if (!eventId) return;
+    if (eventId) {
+      await prisma.outboxEvent.deleteMany({ where: { id: eventId } });
+      eventId = undefined;
+    }
 
-    const job = await queue.getJob(`outbox-${eventId}`);
-    if (job) await job.remove();
-
-    await prisma.outboxEvent.deleteMany({ where: { id: eventId } });
-    eventId = undefined;
+    publishOutboxEvent.mockClear();
   });
 
   afterAll(async () => {
@@ -72,7 +79,7 @@ describe('Outbox dispatcher (integration)', () => {
     }
   });
 
-  it('publishes one job when two dispatcher instances race for the same event', async () => {
+  it('claims and publishes an outbox event only once when two dispatchers race', async () => {
     const userId = randomUUID();
     const orderId = randomUUID();
     const event = await prisma.outboxEvent.create({
@@ -88,7 +95,7 @@ describe('Outbox dispatcher (integration)', () => {
     const secondDispatcher = new OutboxDispatcherService(
       configService,
       prisma,
-      messagingService,
+      app.get(MessagingService),
     );
 
     const [firstResult, secondResult] = await Promise.all([
@@ -97,19 +104,19 @@ describe('Outbox dispatcher (integration)', () => {
     ]);
 
     expect(firstResult.published + secondResult.published).toBe(1);
+    expect(publishOutboxEvent).toHaveBeenCalledTimes(1);
+    expect(publishOutboxEvent).toHaveBeenCalledWith({
+      id: event.id,
+      eventType: 'ORDER_CREATED',
+      payload: { userId, orderId },
+      attempts: 1,
+      lockedAt: expect.any(Date),
+    });
 
     const persistedEvent = await prisma.outboxEvent.findUnique({
       where: { id: event.id },
     });
     expect(persistedEvent?.status).toBe('PUBLISHED');
-
-    const job = await queue.getJob(`outbox-${event.id}`);
-    expect(job).toBeDefined();
-    expect(job?.data).toMatchObject({
-      eventId: event.id,
-      eventType: 'ORDER_CREATED',
-      userId,
-      orderId,
-    });
+    expect(persistedEvent?.attempts).toBe(1);
   });
 });

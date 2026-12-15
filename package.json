@@ -20,12 +20,12 @@
     "prisma:studio": "prisma studio",
     "prebuild": "prisma generate",
     "prestart:dev": "prisma generate",
-    "test": "vitest run --config vitest.unit.config.ts",
-    "test:unit": "vitest run --config vitest.unit.config.ts",
-    "test:watch": "vitest --config vitest.unit.config.ts",
-    "test:cov": "vitest run --coverage --config vitest.unit.config.ts",
-    "test:e2e": "vitest run --config vitest.e2e.config.ts",
-    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test": "vitest run --config vitest.unit.config.mts",
+    "test:unit": "vitest run --config vitest.unit.config.mts",
+    "test:watch": "vitest --config vitest.unit.config.mts",
+    "test:cov": "vitest run --coverage --config vitest.unit.config.mts",
+    "test:e2e": "vitest run --config vitest.e2e.config.mts",
+    "test:integration": "vitest run --config vitest.integration.config.mts",
     "prisma:validate": "prisma validate"
   },
   "dependencies": {
