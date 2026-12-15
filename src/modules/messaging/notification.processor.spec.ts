@@ -3,6 +3,7 @@ import { Job } from 'bullmq';
 import { NotificationProcessor } from './notification.processor';
 import { NotificationService } from './notification.service';
 import { OrderNotificationJob } from './messaging.service';
+import { Logger } from '@nestjs/common';
 
 const payload: OrderNotificationJob = {
   eventId: '1f9e4a2b-87d4-4e81-9c5d-6a7b8c9d0e1f',
@@ -17,9 +18,14 @@ function createJob(name = 'order.created', data: unknown = payload) {
 
 describe('NotificationProcessor', () => {
   it('delegates a valid order-created job to the notification service', async () => {
+    const logSpy = vi
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+
     const notificationService = {
       processOrderNotification: vi.fn().mockResolvedValue('created'),
     };
+
     const processor = new NotificationProcessor(
       notificationService as unknown as NotificationService,
     );
@@ -27,6 +33,12 @@ describe('NotificationProcessor', () => {
     await processor.process(createJob());
 
     expect(notificationService.processOrderNotification).toHaveBeenCalledWith(payload);
+
+    expect(logSpy).toHaveBeenCalledWith(
+      expect.stringContaining(
+      `Notification created for outbox event ${payload.eventId}`,
+      ),
+    );
   });
 
   it('rejects a job whose name does not match its event type', async () => {
