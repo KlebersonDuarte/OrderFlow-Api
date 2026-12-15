@@ -7,4 +7,6 @@ export const environmentSchema = Joi.object({
     .uri({ scheme: ['postgres', 'postgresql'] })
     .required(),
   REDIS_URL: Joi.string().uri({ scheme: ['redis', 'rediss'] }).required(),
+  OUTBOX_DISPATCHER_ENABLED: Joi.boolean().default(true),
+  OUTBOX_POLL_INTERVAL_MS: Joi.number().integer().min(100).default(1_000),
 });

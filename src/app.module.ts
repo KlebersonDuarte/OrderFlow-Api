@@ -2,8 +2,9 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { environmentSchema } from './config/env.validation';
 import { PrismaModule } from './database/prisma.module';
-import { RedisModule } from './infrastructure/redis/redis.module';
 import { HealthModule } from './health/health.module';
+import { RedisModule } from './infrastructure/redis/redis.module';
+import { MessagingModule } from './modules/messaging/messaging.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { HealthModule } from './health/health.module';
     }),
     PrismaModule,
     RedisModule,
+    MessagingModule,
     HealthModule,
   ],
 })
