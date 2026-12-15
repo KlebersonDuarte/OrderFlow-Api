@@ -85,6 +85,10 @@ model Notification {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   orderId   String?  @map("order_id") @db.Uuid
   order     Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+sourceEventId String?      @unique @map("source_event_id") @db.Uuid
+sourceEvent   OutboxEvent? @relation(fields: [sourceEventId], references: [id], onDelete: Restrict)
+
   type      NotificationType
   title     String   @db.VarChar(160)
   message   String   @db.Text
@@ -101,6 +105,11 @@ model OutboxEvent {
   aggregateType String       @map("aggregate_type") @db.VarChar(80)
   aggregateId   String       @map("aggregate_id") @db.Uuid
   eventType     String       @map("event_type") @db.VarChar(120)
+
+lockedAt DateTime? @map("locked_at") @db.Timestamptz(6)
+notification Notification?
+@@index([status, lockedAt])
+
   payload       Json
   status        OutboxStatus @default(PENDING)
   attempts      Int          @default(0)
