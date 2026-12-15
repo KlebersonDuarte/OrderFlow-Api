@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+src/generated/prisma/
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# TypeScript build cache
+*.tsbuildinfo
