@@ -4,6 +4,8 @@ import { ConfigService } from '@nestjs/config';
 import { MessagingService } from './messaging.service';
 import { OutboxService } from './outbox.service';
 import { OutboxDispatcherService } from './outbox-dispatcher.service';
+import { NotificationProcessor } from './notification.processor';
+import { NotificationService } from './notification.service';
 import { NOTIFICATIONS_QUEUE } from './messaging.constants';
 
 function parseRedisConnection(redisUrl: string) {
@@ -44,7 +46,13 @@ function parseRedisConnection(redisUrl: string) {
       },
     }),
   ],
-  providers: [MessagingService, OutboxService, OutboxDispatcherService],
+  providers: [
+    MessagingService,
+    OutboxService,
+    OutboxDispatcherService,
+    NotificationService,
+    NotificationProcessor,
+  ],
   exports: [MessagingService, OutboxService, OutboxDispatcherService],
 })
 export class MessagingModule {}
