@@ -9,14 +9,15 @@ Implemented in the current branch:
 - NestJS application foundation, environment validation and Swagger.
 - Prisma schema and migrations for users, orders, order items, notifications and outbox events.
 - PostgreSQL as the source of truth.
-- Internal order creation with decimal totals and atomic persistence of orders, items and `ORDER_CREATED` events.
+- Registration, Redis-backed sessions, authenticated product catalog, customer orders and notifications.
+- Server-calculated decimal totals, atomic order creation and role-based status changes with Outbox events.
 - Redis connection infrastructure and BullMQ notification queue.
 - Transactional Outbox append service, polling dispatcher, row reservation with `FOR UPDATE SKIP LOCKED`, leases and publication retries.
 - Notification worker with database-level idempotency through the unique `Notification.sourceEventId` constraint.
 - Health endpoint and automated unit, HTTP E2E and infrastructure integration tests.
 - GitHub Actions pipeline for lint, tests, migrations and production build.
 
-`CreateOrderService.execute(userId, input)` takes an active user ID and item prices from a trusted internal caller. Authentication, Orders REST endpoints and notification queries are still pending.
+The API derives the customer ID from the current session. Product codes resolve to names and prices in `src/config/product-catalog.ts`. Changes to this file require a new build and leave existing order items unchanged.
 
 ## Technology stack
 
@@ -52,6 +53,35 @@ The API listens on `http://localhost:3000`.
 - Health check: `GET http://localhost:3000/api/health`
 
 The health endpoint reports dependency availability. It is an operational diagnostic, not a substitute for automated tests.
+
+### Customer workflow
+
+All routes use the `/api` prefix. In Swagger, register and log in, then paste the returned `accessToken` into **Authorize**. Sessions expire after one hour. Registration and login each accept up to 20 requests per IP per minute.
+
+| Method and path | Access and behavior |
+| --- | --- |
+| `POST /auth/register` | Public. Send name, email and a password of 15–128 characters. Creates a USER. |
+| `POST /auth/login` | Public. Send email and password to receive a Bearer token. |
+| `GET /auth/me` | Current profile. |
+| `POST /auth/logout` | Revoke the current session. |
+| `GET /products` | Authenticated catalog with product codes and decimal unit prices. |
+| `POST /orders` | Create a pending order for the current user. |
+| `GET /orders` and `GET /orders/{id}` | Own orders only. The detail includes item snapshots. |
+| `PATCH /orders/{id}/status` | Send a target status. A USER can cancel their own pending order. An ADMIN can advance orders one step. |
+| `GET /notifications` | Current user's notifications, available after asynchronous processing. |
+
+Order and notification lists accept `page` and `pageSize`, defaulting to 1 and 20 with up to 100 records per page. Submit each product code once. Prices, totals, owner IDs and status are rejected in creation requests.
+
+```json
+{
+  "items": [
+    { "productCode": "KEYBOARD", "quantity": 2 },
+    { "productCode": "MOUSE", "quantity": 1 }
+  ]
+}
+```
+
+With the example catalog the expected total is `"300.90"`. To cancel, send `{"status":"CANCELED"}` to the status route while the order is pending. A separately provisioned ADMIN may advance `PENDING → PROCESSING → COMPLETED`. The test suite provisions its own administrator in the isolated database. No public role assignment endpoint exists.
 
 ## Environment variables
 
@@ -157,7 +187,9 @@ src/
   health/                  Health endpoint
   infrastructure/redis/   Redis connection module and service
   modules/messaging/      Outbox, dispatcher, producer and notification worker
-  modules/orders/         Internal order creation
+  modules/auth/           Registration, login, session and rate guards
+  modules/orders/         Catalog, order creation, reads and status changes
+  modules/notifications/  Customer notification queries
 prisma/
   migrations/             Committed database migrations
   schema.prisma           Relational data model

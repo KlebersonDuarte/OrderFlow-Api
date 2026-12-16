@@ -8,11 +8,19 @@
 - **Redis** provides the backing store for BullMQ and the Redis infrastructure connection.
 - **BullMQ** transports asynchronous notification jobs from the dispatcher to the worker.
 
-## Internal order creation
+## Identity and access
+
+Registration normalizes the email and assigns USER. Passwords use asynchronous scrypt with a random 16-byte salt, N=32768, r=8 and p=3. Each login issues a random 32-byte opaque token. Redis maps its SHA-256 digest to the user ID for one hour. Logout removes only the presented session. The guard reloads the active account and role from PostgreSQL on each protected request. An inactive account loses the presented session. Registration and login have separate per-IP Redis counters with a fixed 60-second window. Revisit proxy trust and rate limits before hosting behind a reverse proxy.
+
+## Order creation
 
 `CreateOrderService.execute(userId, input)` accepts an optional description and a non-empty list of items. A trusted caller provides the user ID separately and supplies each product name, positive integer quantity and positive unit price as a decimal string with up to two fractional digits. The service calculates the total using Prisma Decimal and rejects values outside NUMERIC(12,2).
 
-There is no public order endpoint. An HTTP integration will need authenticated ownership and a trusted price source.
+The HTTP controller supplies the authenticated user ID and resolves product codes against the server catalog. It accepts up to 100 unique item codes. The database retains the item name and price used at checkout. Lists are paginated and restricted by owner. Looking up another customer's order returns 404.
+
+## Status changes
+
+A USER can cancel their own PENDING order. ADMIN can move an order from PENDING to PROCESSING and then COMPLETED. The update matches the required previous status and checks ownership for cancellation. A competing write that loses the race returns 409. The same transaction records ORDER_STATUS_CHANGED with the owner, order ID and new status. The worker uses that snapshot even if the order has advanced again. Older events without a status fall back to the current order.
 
 ## Transactional Outbox
 
@@ -47,7 +55,7 @@ Relevant defaults are defined in `messaging.constants.ts`: batch size 25, lease 
 
 ## BullMQ worker and idempotency
 
-`MessagingService` publishes `ORDER_CREATED` and `ORDER_STATUS_CHANGED` events to the `notifications` queue. The job payload contains `eventId`, `eventType`, `userId` and `orderId`.
+`MessagingService` publishes `ORDER_CREATED` and `ORDER_STATUS_CHANGED` events to the `notifications` queue. The job payload contains `eventId`, `eventType`, `userId`, `orderId` and an optional `status` snapshot.
 
 `NotificationProcessor` consumes jobs and delegates persistence to `NotificationService`.
 
@@ -73,7 +81,7 @@ Money is represented by PostgreSQL `NUMERIC(12,2)` / Prisma `Decimal`. Business 
 
 ## Redis responsibilities
 
-Redis is currently used as BullMQ's queue backend. The Redis module also provides an application-level Redis connection abstraction for future cache use cases. Cache behavior should be added only alongside a concrete read path, with explicit key namespacing, TTL and invalidation rules.
+Redis backs BullMQ, session lookups and rate counters. Session keys and counters use separate prefixes and expiration times. If session data is lost, users must log in again.
 
 The BullMQ connection is configured separately from the application Redis service because queue workers have different connection requirements from ordinary cache commands.
 
