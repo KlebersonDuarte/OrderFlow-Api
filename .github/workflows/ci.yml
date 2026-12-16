@@ -14,6 +14,21 @@ permissions:
   contents: read
 
 jobs:
+  drills:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Restore a PostgreSQL backup in isolation
+        run: npm run test:backup
+      - name: Check order delivery under concurrent load
+        run: npm run test:load
+
   verify:
     runs-on: ubuntu-latest
 

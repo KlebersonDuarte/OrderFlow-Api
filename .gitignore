@@ -1,6 +1,9 @@
 node_modules/
 dist/
 coverage/
+/backups/
+*.dump
+*.dump.sha256
 .env
 .env.*
 !.env.example

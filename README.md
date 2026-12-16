@@ -140,6 +140,20 @@ npm run prisma:validate
 npm run prisma:generate
 ```
 
+### Backup and restore with Docker Compose
+
+With the project's PostgreSQL service running, `npm run db:backup` uses the container's database and user to produce a custom-format archive and SHA-256 sidecar in the ignored `backups/` directory. It targets the Compose service, independent of `DATABASE_URL`. Keep both files together. Restrict access to this directory and store encrypted copies off the host. An archive without a checksum is incomplete.
+
+To restore a trusted archive, use the path printed by the backup command:
+
+```powershell
+npm.cmd run db:restore -- ".\backups\orderflow-<uuid>.dump"
+```
+
+Restore verifies the checksum before creating a new `orderflow_restore_*` database. It imports in a single transaction, without restoring role ownership or grants. It never changes the running API's connection or overwrites an existing database. A failed import can leave an empty database. Verify the recovered data and permissions before any cutover. A checksum detects corruption but cannot authenticate a source. This logical backup excludes Redis, cluster roles and changes made after the snapshot.
+
+Run `npm run test:backup` for a disposable rehearsal with synthetic records. It compares the restored application tables, migration ledger and history sequence, checks schema drift and rejects an intentionally damaged copy. It does not access the development database.
+
 ## Messaging flow
 
 1. A business use case writes its domain record and an `OutboxEvent` within the same Prisma transaction using `OutboxService.append(transaction, input)`.
@@ -239,6 +253,8 @@ npm run test:cov
 ## Continuous integration
 
 GitHub Actions runs on pushes to `main`, `feat/**` and `fix/**`, on pull requests targeting `main`, and manually through `workflow_dispatch`. It provisions PostgreSQL and Redis service containers, installs the lockfile with `npm ci`, validates Prisma, applies committed migrations, checks for schema drift, typechecks the application and tests, runs lint and all test suites, and builds the application.
+
+A separate CI job runs the isolated backup rehearsal and the order load test. It checks correctness and delivery without imposing machine-specific latency limits.
 
 ## Infrastructure
 
