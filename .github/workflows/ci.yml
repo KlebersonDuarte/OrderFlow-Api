@@ -28,6 +28,8 @@ jobs:
         run: npm run test:backup
       - name: Check order delivery under concurrent load
         run: npm run test:load
+      - name: Recover missing deliveries against an empty Redis instance
+        run: npm run test:redis-recovery
 
   verify:
     runs-on: ubuntu-latest
