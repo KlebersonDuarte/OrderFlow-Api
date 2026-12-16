@@ -7,6 +7,9 @@ import { OutboxDispatcherService } from './outbox-dispatcher.service';
 import { NotificationProcessor } from './notification.processor';
 import { NotificationService } from './notification.service';
 import { NOTIFICATIONS_QUEUE } from './messaging.constants';
+import { AuthModule } from '../auth/auth.module';
+import { MessagingOperationsController } from './messaging-operations.controller';
+import { MessagingOperationsService } from './messaging-operations.service';
 
 function parseRedisConnection(redisUrl: string) {
   const parsedUrl = new URL(redisUrl);
@@ -24,6 +27,7 @@ function parseRedisConnection(redisUrl: string) {
 
 @Module({
   imports: [
+    AuthModule,
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
@@ -46,7 +50,9 @@ function parseRedisConnection(redisUrl: string) {
       },
     }),
   ],
+  controllers: [MessagingOperationsController],
   providers: [
+    MessagingOperationsService,
     MessagingService,
     OutboxService,
     OutboxDispatcherService,

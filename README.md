@@ -150,6 +150,24 @@ npm run prisma:generate
 
 The dispatcher and the worker have separate retry mechanisms: publication retries update the Outbox record; processing retries are managed by BullMQ. See [the architecture notes](docs/architecture.md) for details.
 
+### Monitoring and recovery
+
+The application emits JSON logs. Match a response's `X-Request-Id` to `message.requestId` and follow delivery records by `message.eventId`. Keep access to logs restricted. Successful manual retries record the internal administrator ID.
+
+Use an active ADMIN session for the following routes. Failure lists support `page` and `pageSize` (maximum 100). They omit payloads, raw errors and customer information.
+
+| Request | Purpose |
+| --- | --- |
+| `GET /api/admin/messaging` | Inspect pending, processing and failed publication counts, expired leases, oldest ready time, queue pause state and job counts. |
+| `GET /api/admin/messaging/outbox/failed` | Find a failed publication by its `id`. |
+| `POST /api/admin/messaging/outbox/{eventId}/retry` | Return a failed publication to PENDING for the dispatcher. |
+| `GET /api/admin/messaging/notifications/failed` | Find a failed worker job by its `eventId`. |
+| `POST /api/admin/messaging/notifications/{eventId}/retry` | Retry the retained failed job using its original event. |
+
+Investigate the cause before retrying. Check dependency readiness, dispatcher configuration, queue pause state and worker logs. Send a single POST without a body to the affected stage. HTTP 202 acknowledges scheduling. Check the queue again and look for a notification creation or duplicate log. A missing record returns 404 and an incompatible state returns 409. Expired leases are recovered by the dispatcher. Jobs without a valid matching event ID require separate investigation.
+
+Counts reflect the state when queried. Completed jobs expire according to BullMQ retention. For continuous alerting, configure an external monitor to watch failures and growing backlog age.
+
 ## Automated tests
 
 ### Full local verification

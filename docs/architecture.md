@@ -86,6 +86,12 @@ BullMQ processing retries and Outbox publication retries are separate:
 
 A successful enqueue is not equivalent to successful notification processing. Failed BullMQ jobs are retained according to the queue configuration for inspection.
 
+## Recovery boundaries
+
+The messaging controller requires both SessionGuard and AdminGuard, shared with the admin order queue. Read operations return operational metadata with caching disabled. The overview samples PostgreSQL and Redis independently. Pending counts include scheduled retries, while `oldestReadyAt` excludes future retries.
+
+For manual publication recovery, one conditional update changes only a FAILED row to PENDING, clears its lease and last error and renews its attempt budget. The dispatcher retains the event ID and payload. For processing recovery, BullMQ atomically checks the failed state and requeues the retained job with fresh attempts. This leaves publication state untouched. Both paths preserve the notification uniqueness key. A retry cannot restore jobs lost from Redis. Inspect failures again if the cause persists.
+
 ## Data model
 
 - `User` 1:N `Order`
@@ -119,5 +125,5 @@ Use `GET /api/health/live` for process liveness and `GET /api/health` for readin
 - The queue may deliver a job more than once; consumers must remain idempotent.
 - Deterministic BullMQ job IDs reduce duplicate enqueueing while a corresponding job is retained, but do not replace database idempotency.
 - Dispatcher leases support recovery after process interruption.
-- Publication retry exhaustion leaves the Outbox event in `FAILED` for operational inspection and future replay tooling.
+- Publication retry exhaustion leaves the Outbox event in `FAILED` for inspection and individual ADMIN retry.
 - Production deployment should use durable PostgreSQL backups, protected Redis networking, appropriate persistence/capacity settings, secrets management, monitoring and a deliberate worker scaling strategy.
