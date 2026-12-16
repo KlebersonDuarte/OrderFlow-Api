@@ -24,20 +24,12 @@ import {
 import type { Response as ExpressResponse } from 'express';
 import { PageDto } from '../../common/page.dto';
 import { PrismaService } from '../../database/prisma.service';
-import type { Order, OrderItem } from '../../generated/prisma/client';
 import { SessionGuard, type AuthenticatedRequest } from '../auth/session.guard';
 import { ChangeOrderStatusDto } from './change-order-status.dto';
 import { ChangeOrderStatusService } from './change-order-status.service';
 import { CreateOrderDto } from './create-order.dto';
+import { orderDetails } from './order-details';
 import { PlaceOrderService } from './place-order.service';
-
-function orderDetails(order: Order & { items: OrderItem[] }) {
-  return {
-    ...order,
-    totalAmount: order.totalAmount.toFixed(2),
-    items: order.items.map((item) => ({ ...item, unitPrice: item.unitPrice.toFixed(2) })),
-  };
-}
 
 @ApiTags('Orders')
 @ApiBearerAuth()

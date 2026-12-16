@@ -68,6 +68,7 @@ All routes use the `/api` prefix. In Swagger, register and log in, then paste th
 | `POST /orders` | Create a pending order for the current user. |
 | `GET /orders` and `GET /orders/{id}` | Own orders only. The detail includes item snapshots. |
 | `PATCH /orders/{id}/status` | Send a target status. A USER can cancel their own pending order. An ADMIN can advance orders one step. |
+| `GET /admin/orders` | ADMIN only. View open orders oldest first, with optional `status=PENDING` or `status=PROCESSING` and exact `code` filters. |
 | `GET /notifications` | Own notifications. Use `read=true` or `read=false` to filter by read state. |
 | `GET /notifications/unread-count` | Number of unread notifications across all pages, returned as `{"count":2}`. |
 | `PATCH /notifications/{id}/read` | Mark an owned notification as read. Repeated calls preserve the first `readAt` value. |
@@ -84,6 +85,8 @@ Order and notification lists accept `page` and `pageSize`, defaulting to 1 and 2
 ```
 
 With the example catalog the expected total is `"300.90"`. To cancel, send `{"status":"CANCELED"}` to the status route while the order is pending. A separately provisioned ADMIN may advance `PENDING → PROCESSING → COMPLETED`. The test suite provisions its own administrator in the isolated database. No public role assignment endpoint exists.
+
+The admin queue uses the same pagination as the customer list. It includes item names, quantities and prices. Customer IDs, private descriptions and account details are excluded. Copy the order ID into the status route to advance it. Canceled and completed orders leave the queue. The regular `GET /orders` endpoint remains scoped to the current account even for an admin.
 
 ### Retrying order creation
 
