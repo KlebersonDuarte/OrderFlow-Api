@@ -2,6 +2,9 @@ node_modules/
 dist/
 coverage/
 /backups/
+/.secrets/
+*.age
+*.agekey
 *.dump
 *.dump.sha256
 .env

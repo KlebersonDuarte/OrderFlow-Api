@@ -2,4 +2,10 @@ node_modules
 dist
 .git
 .env
+.env.*
+.secrets
+backups
+*.age
+*.agekey
+*.dump
 coverage
