@@ -157,6 +157,17 @@ npm run test:e2e
 
 ### Infrastructure integration tests
 
+For a local run, start Docker Desktop and use Compose with support for `!override`. Run either command from the repository root after installing dependencies.
+
+```powershell
+npm run test:isolated
+npm run test:isolated -- test/orders-http.integration-spec.ts
+```
+
+Each run creates a temporary Compose project with separate volumes and dynamic loopback ports, generates Prisma Client, deploys all committed migrations and compares the resulting database with the Prisma schema. It runs the integration suite or the selected file and tears down its own project on success or failure. No local environment file is required for this command.
+
+#### Using existing test services or CI
+
 Use dedicated test instances of PostgreSQL and Redis. Set `DATABASE_URL` and `REDIS_URL` to those instances before running the commands below. The dispatcher can claim any eligible event and the worker can consume any pending notification in the configured queue.
 
 ```powershell
