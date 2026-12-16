@@ -7,8 +7,9 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../dist/app.module.js';
 import { configureHttp } from '../dist/configure-http.js';
 import { PrismaService } from '../dist/database/prisma.service.js';
+import { assertLoadGoals, loadGoals } from './load-goals.mjs';
 
-const levels = [1, 8, 16];
+const levels = [1, 8, loadGoals.clients];
 const iterations = 10;
 
 function summarize(samples) {
@@ -56,6 +57,7 @@ export async function runLoad() {
 
     const prisma = app.get(PrismaService);
     const orders = new Set();
+    let peak;
     for (const concurrency of levels) {
       const create = [],
         replay = [],
@@ -85,10 +87,12 @@ export async function runLoad() {
         );
       const elapsed = performance.now() - started;
       const all = [...create, ...replay, ...read];
+      const requestsPerSecond = (all.length * 1000) / elapsed;
+      if (concurrency === loadGoals.clients) peak = { requestsPerSecond, ...summarize(all) };
       console.log(
         JSON.stringify({
           concurrency,
-          requestsPerSecond: Math.round((all.length * 1000) / elapsed),
+          requestsPerSecond: Number(requestsPerSecond.toFixed(2)),
           ...summarize(all),
           create: summarize(create),
           replay: summarize(replay),
@@ -97,6 +101,7 @@ export async function runLoad() {
       );
     }
 
+    const drainStart = performance.now();
     const expected = levels.reduce((sum, n) => sum + n * iterations, 0);
     assert.equal(orders.size, expected);
     assert.equal(await prisma.order.count(), expected);
@@ -112,7 +117,9 @@ export async function runLoad() {
     }
     assert.equal(delivered, expected);
     assert.equal(await prisma.notification.count(), expected);
-    console.log(JSON.stringify({ orders: expected, delivered, errors: 0 }));
+    const drainMs = Math.ceil(performance.now() - drainStart);
+    console.log(JSON.stringify({ orders: expected, delivered, errors: 0, drainMs, loadGoals }));
+    assertLoadGoals({ ...peak, drainMs });
   } finally {
     await app.close();
   }

@@ -217,6 +217,8 @@ Each stage runs 10 purchases per client at 1, 8 and 16 concurrent clients. A pur
 
 The load generator and application share one Node process with routine logs disabled. Compare repeated runs on the same machine. This short closed-loop test does not establish production capacity.
 
+The initial regression targets in `scripts/load-goals.mjs` apply to the 16-client stage across all three request types. The run must sustain at least 100 requests/s with p95 at or below 500 ms. Publication and delivery of every order must finish within 30 seconds of the final stage. Any incorrect response or missing delivery fails the run. These are CI thresholds, not a production SLA. Revisit them after measuring representative traffic on the intended host.
+
 ### Unit tests
 
 ```powershell
@@ -269,7 +271,7 @@ npm run test:cov
 
 GitHub Actions runs on pushes to `main`, `feat/**` and `fix/**`, on pull requests targeting `main`, and manually through `workflow_dispatch`. It provisions PostgreSQL and Redis service containers, installs the lockfile with `npm ci`, validates Prisma, applies committed migrations, checks for schema drift, typechecks the application and tests, runs lint and all test suites, and builds the application.
 
-A separate CI job runs the isolated backup, order load and Redis recovery drills. It checks correctness and delivery without imposing machine-specific latency limits.
+A separate CI job runs the isolated backup, order load and Redis recovery drills, including the performance targets above.
 
 ## Infrastructure
 
