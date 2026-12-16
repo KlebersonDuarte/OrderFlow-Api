@@ -4,6 +4,7 @@ import { environmentSchema } from './config/env.validation';
 import { PrismaModule } from './database/prisma.module';
 import { HealthModule } from './health/health.module';
 import { RedisModule } from './infrastructure/redis/redis.module';
+import { AuthModule } from './modules/auth/auth.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { OrdersModule } from './modules/orders/orders.module';
 
@@ -21,6 +22,7 @@ import { OrdersModule } from './modules/orders/orders.module';
     }),
     PrismaModule,
     RedisModule,
+    AuthModule,
     MessagingModule,
     OrdersModule,
     HealthModule,
