@@ -33,6 +33,9 @@
     "test:load": "node scripts/test-isolated.mjs --load",
     "db:backup": "node scripts/database.mjs backup",
     "db:restore": "node scripts/database.mjs restore",
+    "db:backup:start": "node scripts/backup-cli.mjs start",
+    "db:backup:stop": "node scripts/backup-cli.mjs stop",
+    "db:restore:encrypted": "node scripts/backup-cli.mjs restore",
     "test:backup": "node scripts/test-isolated.mjs --backup",
     "test:redis-recovery": "node scripts/test-isolated.mjs --redis-recovery",
     "prisma:validate": "prisma validate"

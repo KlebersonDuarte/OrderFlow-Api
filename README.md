@@ -142,6 +142,20 @@ npm run prisma:generate
 
 ### Backup and restore with Docker Compose
 
+#### Scheduled encrypted snapshots
+
+Start PostgreSQL in this project's Compose stack, then run `npm run db:backup:start`. This starts only the backup service, checks the key pair and waits for the first healthy snapshot. The scheduler takes a snapshot on startup and waits `BACKUP_INTERVAL_SECONDS` after each success (default 86400, or 24 hours). Keep Docker and PostgreSQL running. On failure it retries after five minutes. Use `docker compose --profile backup ps` and `docker compose --profile backup logs backup` to monitor it. Stop it with `npm run db:backup:stop`.
+
+The backup service streams a PostgreSQL custom dump directly through age, then publishes the encrypted file under `backups/encrypted/`. The scheduled container mounts only the public recipient directory and the archive directory. The first start generates a private key at `.secrets/identity/orderflow.agekey`. Keep a secure offline copy of this key separately from the archives. The private key and backup directory are ignored by Git. The scheduler never deletes older backups. Monitor free space and plan off-device copies.
+
+To restore a **trusted** encrypted archive, place it in `backups/encrypted/` and pass just the filename. The temporary restore container mounts the private key directory read-only, checks the archive before creating a database, and imports into a new `orderflow_restore_*` database. The API connection remains unchanged.
+
+```powershell
+npm.cmd run db:restore:encrypted -- "orderflow-<timestamp>-<uuid>.dump.age"
+```
+
+#### Manual unencrypted export
+
 With the project's PostgreSQL service running, `npm run db:backup` uses the container's database and user to produce a custom-format archive and SHA-256 sidecar in the ignored `backups/` directory. It targets the Compose service, independent of `DATABASE_URL`. Keep both files together. Restrict access to this directory and store encrypted copies off the host. An archive without a checksum is incomplete.
 
 To restore a trusted archive, use the path printed by the backup command:
@@ -152,7 +166,7 @@ npm.cmd run db:restore -- ".\backups\orderflow-<uuid>.dump"
 
 Restore verifies the checksum before creating a new `orderflow_restore_*` database. It imports in a single transaction, without restoring role ownership or grants. It never changes the running API's connection or overwrites an existing database. A failed import can leave an empty database. Verify the recovered data and permissions before any cutover. A checksum detects corruption but cannot authenticate a source. This logical backup excludes Redis, cluster roles and changes made after the snapshot.
 
-Run `npm run test:backup` for a disposable rehearsal with synthetic records. It compares the restored application tables, migration ledger and history sequence, checks schema drift and rejects an intentionally damaged copy. It does not access the development database.
+Run `npm run test:backup` for a disposable rehearsal with synthetic records. It verifies two scheduled encrypted snapshots and a manual export, compares the restored tables, checks the history sequence and schema, and rejects damaged files. It does not access the development database.
 
 ## Messaging flow
 

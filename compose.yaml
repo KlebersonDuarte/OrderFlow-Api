@@ -1,4 +1,33 @@
 services:
+  backup:
+    profiles: ["backup"]
+    build: ./ops/backup
+    user: "${BACKUP_UID:-70}"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,noexec,nosuid,size=1m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-orderflow}
+      PGDATABASE: ${POSTGRES_DB:-orderflow}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-orderflow_dev_only}
+      PGCONNECT_TIMEOUT: 10
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - "${BACKUP_DIRECTORY:-./backups/encrypted}:/archives"
+      - "${BACKUP_RECIPIENT_DIRECTORY:-./.secrets/recipients}:/recipients:ro"
+    networks:
+      - orderflow
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/backup.sh", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
