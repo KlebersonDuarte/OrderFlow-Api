@@ -5,6 +5,7 @@ import { PrismaModule } from './database/prisma.module';
 import { HealthModule } from './health/health.module';
 import { RedisModule } from './infrastructure/redis/redis.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
+import { OrdersModule } from './modules/orders/orders.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { MessagingModule } from './modules/messaging/messaging.module';
     PrismaModule,
     RedisModule,
     MessagingModule,
+    OrdersModule,
     HealthModule,
   ],
 })
