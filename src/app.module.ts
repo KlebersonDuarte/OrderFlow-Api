@@ -6,6 +6,7 @@ import { HealthModule } from './health/health.module';
 import { RedisModule } from './infrastructure/redis/redis.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrdersModule } from './modules/orders/orders.module';
 
 @Module({
@@ -24,6 +25,7 @@ import { OrdersModule } from './modules/orders/orders.module';
     RedisModule,
     AuthModule,
     MessagingModule,
+    NotificationsModule,
     OrdersModule,
     HealthModule,
   ],

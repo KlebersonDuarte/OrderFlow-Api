@@ -1,9 +1,13 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { CreateOrderService } from './create-order.service';
+import { OrdersController } from './orders.controller';
+import { ProductsController } from './products.controller';
 
 @Module({
-  imports: [MessagingModule],
+  imports: [AuthModule, MessagingModule],
+  controllers: [OrdersController, ProductsController],
   providers: [CreateOrderService],
   exports: [CreateOrderService],
 })

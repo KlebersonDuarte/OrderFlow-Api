@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../database/prisma.service';
 import { Prisma } from '../../generated/prisma/client';
@@ -36,7 +36,7 @@ export class CreateOrderService {
       new Prisma.Decimal(0),
     );
     if (totalAmount.gt(MAX_AMOUNT)) {
-      throw new Error('Order total exceeds the supported amount');
+      throw new BadRequestException('O valor total excede o limite permitido.');
     }
 
     return this.prisma.$transaction(async (transaction) => {
@@ -45,7 +45,7 @@ export class CreateOrderService {
         select: { id: true, isActive: true },
       });
       if (!user?.isActive) {
-        throw new Error('An active user is required to create an order');
+        throw new UnauthorizedException('An active user is required to create an order');
       }
 
       const order = await transaction.order.create({
