@@ -1,4 +1,4 @@
-import { Controller, ForbiddenException, Get, Query, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiForbiddenResponse,
@@ -9,7 +9,8 @@ import {
 import { IsIn, IsOptional, IsString, Length } from 'class-validator';
 import { PageDto } from '../../common/page.dto';
 import { PrismaService } from '../../database/prisma.service';
-import { SessionGuard, type AuthenticatedRequest } from '../auth/session.guard';
+import { AdminGuard } from '../auth/admin.guard';
+import { SessionGuard } from '../auth/session.guard';
 import { orderDetails } from './order-details';
 
 const OPEN_STATUSES = ['PENDING', 'PROCESSING'] as const;
@@ -29,7 +30,7 @@ class OpenOrdersQuery extends PageDto {
 
 @ApiTags('Order operations')
 @ApiBearerAuth()
-@UseGuards(SessionGuard)
+@UseGuards(SessionGuard, AdminGuard)
 @Controller('admin/orders')
 export class AdminOrdersController {
   constructor(private readonly prisma: PrismaService) {}
@@ -37,11 +38,7 @@ export class AdminOrdersController {
   @Get()
   @ApiOperation({ summary: 'List open orders for processing, oldest first.' })
   @ApiForbiddenResponse({ description: 'Requires the ADMIN role.' })
-  async list(@Req() request: AuthenticatedRequest, @Query() query: OpenOrdersQuery) {
-    if (request.user.role !== 'ADMIN') {
-      throw new ForbiddenException('Acesso restrito à administração.');
-    }
-
+  async list(@Query() query: OpenOrdersQuery) {
     const orders = await this.prisma.order.findMany({
       where: {
         status: query.status ?? { in: [...OPEN_STATUSES] },

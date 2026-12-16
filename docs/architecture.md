@@ -86,6 +86,12 @@ BullMQ processing retries and Outbox publication retries are separate:
 
 A successful enqueue is not equivalent to successful notification processing. Failed BullMQ jobs are retained according to the queue configuration for inspection.
 
+## Recovery boundaries
+
+The messaging controller requires both SessionGuard and AdminGuard, shared with the admin order queue. Read operations return operational metadata with caching disabled. The overview samples PostgreSQL and Redis independently. Pending counts include scheduled retries, while `oldestReadyAt` excludes future retries.
+
+For manual publication recovery, one conditional update changes only a FAILED row to PENDING, clears its lease and last error and renews its attempt budget. The dispatcher retains the event ID and payload. For processing recovery, BullMQ atomically checks the failed state and requeues the retained job with fresh attempts. This leaves publication state untouched. Both paths preserve the notification uniqueness key. A retry cannot restore jobs lost from Redis. Inspect failures again if the cause persists.
+
 ## Data model
 
 - `User` 1:N `Order`
@@ -105,6 +111,12 @@ Redis backs BullMQ, session lookups and rate counters. Session keys and counters
 
 The BullMQ connection is configured separately from the application Redis service because queue workers have different connection requirements from ordinary cache commands.
 
+## Structured logs
+
+The Nest console logger writes JSON to standard output and standard error. Look up `message.requestId` using the server-generated `X-Request-Id` response header. HTTP completion records include the route template, method, status and duration in milliseconds. The middleware excludes raw URLs, headers and bodies. Unexpected HTTP exceptions return a generic 500 and emit a correlated error record without the original exception.
+
+Use `message.eventId` to correlate Outbox publication, scheduled retries, lost leases and worker outcomes. A worker attempt failure can still be retried. The dispatcher stores a generic publication error instead of raw driver text. Redis and BullMQ retain their own operational state separately from application logs.
+
 ## Reliability considerations
 
 Use `GET /api/health/live` for process liveness and `GET /api/health` for readiness. Both responses disable caching. The readiness probes run concurrently with two-second deadlines. Concurrent callers share an outstanding probe. A timed-out probe remains unavailable until the underlying operation settles, limiting work queued at the database or Redis driver. The PostgreSQL probe checks table visibility without reading customer data. Schema comparison during integration testing checks migration drift separately.
@@ -113,5 +125,5 @@ Use `GET /api/health/live` for process liveness and `GET /api/health` for readin
 - The queue may deliver a job more than once; consumers must remain idempotent.
 - Deterministic BullMQ job IDs reduce duplicate enqueueing while a corresponding job is retained, but do not replace database idempotency.
 - Dispatcher leases support recovery after process interruption.
-- Publication retry exhaustion leaves the Outbox event in `FAILED` for operational inspection and future replay tooling.
+- Publication retry exhaustion leaves the Outbox event in `FAILED` for inspection and individual ADMIN retry.
 - Production deployment should use durable PostgreSQL backups, protected Redis networking, appropriate persistence/capacity settings, secrets management, monitoring and a deliberate worker scaling strategy.

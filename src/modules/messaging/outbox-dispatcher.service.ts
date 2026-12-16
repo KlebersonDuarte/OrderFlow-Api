@@ -1,15 +1,8 @@
-import {
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-} from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { clearInterval, setInterval } from 'node:timers';
 import { PrismaService } from '../../database/prisma.service';
-import {
-  OUTBOX_DISPATCH_CONFIG,
-} from './messaging.constants';
+import { OUTBOX_DISPATCH_CONFIG } from './messaging.constants';
 import { MessagingService } from './messaging.service';
 
 interface ClaimedOutboxEvent {
@@ -47,9 +40,7 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly messagingService: MessagingService,
   ) {
-    const enabledValue = configService.get<string | boolean>(
-      'OUTBOX_DISPATCHER_ENABLED',
-    );
+    const enabledValue = configService.get<string | boolean>('OUTBOX_DISPATCHER_ENABLED');
     this.enabled = enabledValue !== false && enabledValue !== 'false';
 
     const configuredInterval = Number(
@@ -58,14 +49,15 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
         OUTBOX_DISPATCH_CONFIG.DEFAULT_POLL_INTERVAL_MS,
       ),
     );
-    this.pollIntervalMs = Number.isFinite(configuredInterval) && configuredInterval > 0
-      ? configuredInterval
-      : OUTBOX_DISPATCH_CONFIG.DEFAULT_POLL_INTERVAL_MS;
+    this.pollIntervalMs =
+      Number.isFinite(configuredInterval) && configuredInterval > 0
+        ? configuredInterval
+        : OUTBOX_DISPATCH_CONFIG.DEFAULT_POLL_INTERVAL_MS;
   }
 
   onModuleInit(): void {
     if (!this.enabled) {
-      this.logger.log('Outbox dispatcher polling is disabled');
+      this.logger.log({ event: 'outbox.disabled' });
       return;
     }
 
@@ -75,7 +67,7 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
     this.pollingTimer.unref?.();
 
     void this.dispatchSafely();
-    this.logger.log(`Outbox dispatcher started (poll interval: ${this.pollIntervalMs}ms)`);
+    this.logger.log({ event: 'outbox.started', intervalMs: this.pollIntervalMs });
   }
 
   onModuleDestroy(): void {
@@ -104,8 +96,8 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
       for (const event of events) {
         try {
           await this.messagingService.publishOutboxEvent(event);
-        } catch (error) {
-          const scheduled = await this.schedulePublishRetry(event, error);
+        } catch {
+          const scheduled = await this.schedulePublishRetry(event);
           if (scheduled === 'retry') {
             result.retryScheduled += 1;
           } else if (scheduled === 'failed') {
@@ -118,18 +110,18 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
           const published = await this.markAsPublished(event);
           if (published) {
             result.published += 1;
+            this.logger.log({
+              event: 'outbox.published',
+              eventId: event.id,
+              attempts: event.attempts,
+            });
           } else {
-            this.logger.warn(
-              `Outbox event ${event.id} was enqueued, but its lease was no longer owned by this dispatcher`,
-            );
+            this.logger.warn({ event: 'outbox.lease_lost', eventId: event.id, enqueued: true });
           }
-        } catch (error) {
+        } catch {
           // The queue add may have succeeded. Leave the lease to expire and let
           // the deterministic BullMQ job ID plus consumer idempotency handle replay.
-          this.logger.error(
-            `Could not mark outbox event ${event.id} as published; it will be recovered after its lease expires`,
-            this.errorMessage(error),
-          );
+          this.logger.error({ event: 'outbox.confirmation_failed', eventId: event.id });
         }
       }
 
@@ -142,17 +134,15 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
   private async dispatchSafely(): Promise<void> {
     try {
       await this.dispatchPendingEvents();
-    } catch (error) {
-      this.logger.error('Outbox dispatch cycle failed', this.errorMessage(error));
+    } catch {
+      this.logger.error({ event: 'outbox.dispatch_failed' });
     }
   }
 
   private async failExpiredLeasesThatExhaustedAttempts(): Promise<void> {
-    const leaseExpiredBefore = new Date(
-      Date.now() - OUTBOX_DISPATCH_CONFIG.LEASE_DURATION_MS,
-    );
+    const leaseExpiredBefore = new Date(Date.now() - OUTBOX_DISPATCH_CONFIG.LEASE_DURATION_MS);
 
-    await this.prisma.outboxEvent.updateMany({
+    const expired = await this.prisma.outboxEvent.updateMany({
       where: {
         status: 'PROCESSING',
         attempts: { gte: OUTBOX_DISPATCH_CONFIG.MAX_PUBLISH_ATTEMPTS },
@@ -164,6 +154,8 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
         lastError: 'Dispatcher lease expired after maximum publish attempts',
       },
     });
+    if (expired.count)
+      this.logger.error({ event: 'outbox.leases_exhausted', count: expired.count });
   }
 
   private claimPendingEvents(): Promise<ClaimedOutboxEvent[]> {
@@ -220,7 +212,6 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
 
   private async schedulePublishRetry(
     event: ClaimedOutboxEvent,
-    error: unknown,
   ): Promise<'retry' | 'failed' | 'lease-lost'> {
     const exhausted = event.attempts >= OUTBOX_DISPATCH_CONFIG.MAX_PUBLISH_ATTEMPTS;
     const delay = this.retryDelay(event.attempts);
@@ -234,23 +225,26 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
         status: exhausted ? 'FAILED' : 'PENDING',
         availableAt: new Date(Date.now() + delay),
         lockedAt: null,
-        lastError: this.errorMessage(error).slice(0, 4_000),
+        lastError: 'Publication failed',
       },
     });
 
     if (result.count === 0) {
-      this.logger.warn(`Could not schedule retry for outbox event ${event.id}: lease lost`);
+      this.logger.warn({ event: 'outbox.lease_lost', eventId: event.id, enqueued: false });
       return 'lease-lost';
     }
 
     if (exhausted) {
-      this.logger.error(`Outbox event ${event.id} failed after ${event.attempts} publish attempts`);
+      this.logger.error({ event: 'outbox.failed', eventId: event.id, attempts: event.attempts });
       return 'failed';
     }
 
-    this.logger.warn(
-      `Outbox event ${event.id} publish failed; retry ${event.attempts}/${OUTBOX_DISPATCH_CONFIG.MAX_PUBLISH_ATTEMPTS} scheduled in ${delay}ms`,
-    );
+    this.logger.warn({
+      event: 'outbox.retry_scheduled',
+      eventId: event.id,
+      attempts: event.attempts,
+      delayMs: delay,
+    });
     return 'retry';
   }
 
@@ -259,9 +253,5 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
       OUTBOX_DISPATCH_CONFIG.BASE_RETRY_DELAY_MS * 2 ** Math.max(0, attempt - 1),
       OUTBOX_DISPATCH_CONFIG.MAX_RETRY_DELAY_MS,
     );
-  }
-
-  private errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
   }
 }
