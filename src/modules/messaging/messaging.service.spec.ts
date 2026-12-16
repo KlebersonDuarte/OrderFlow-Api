@@ -35,6 +35,18 @@ describe('MessagingService', () => {
     );
   });
 
+  it('rejects invalid status snapshots before queueing the event', async () => {
+    const { service, queue } = createService();
+    await expect(
+      service.publishOutboxEvent({
+        id: 'event-123',
+        eventType: 'ORDER_STATUS_CHANGED',
+        payload: { userId: 'user-123', orderId: 'order-123', status: 'UNKNOWN' },
+      }),
+    ).rejects.toThrow('invalid order status');
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
   it('rejects unsupported event types', async () => {
     const { service } = createService();
 

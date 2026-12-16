@@ -47,4 +47,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   async delete(key: string): Promise<number> {
     return this.client.del(key);
   }
+
+  async incrementWindow(key: string, ttlSeconds: number): Promise<number> {
+    const [count] = await this.client.multi().incr(key).expire(key, ttlSeconds, 'NX').exec();
+    return Number(count);
+  }
 }

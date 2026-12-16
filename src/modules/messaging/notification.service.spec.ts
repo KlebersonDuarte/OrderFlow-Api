@@ -106,6 +106,14 @@ describe('NotificationService', () => {
     });
   });
 
+  it('keeps processing legacy status events without a snapshot', async () => {
+    const { service, transaction } = createSubject();
+    await service.processOrderNotification({ ...payload, eventType: 'ORDER_STATUS_CHANGED' });
+    expect(transaction.notification.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ message: expect.stringContaining('PENDING') }),
+    });
+  });
+
   it('rejects malformed identifiers before accessing the database', async () => {
     const { service, prisma } = createSubject();
 

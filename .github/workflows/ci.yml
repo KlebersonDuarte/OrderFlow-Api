@@ -69,6 +69,12 @@ jobs:
       - name: Apply database migrations
         run: npx prisma migrate deploy
 
+      - name: Check migrations against Prisma schema
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
+      - name: Typecheck application and tests
+        run: npm run typecheck
+
       - name: Lint
         run: npm run lint
 

@@ -4,7 +4,10 @@ import { environmentSchema } from './config/env.validation';
 import { PrismaModule } from './database/prisma.module';
 import { HealthModule } from './health/health.module';
 import { RedisModule } from './infrastructure/redis/redis.module';
+import { AuthModule } from './modules/auth/auth.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { OrdersModule } from './modules/orders/orders.module';
 
 @Module({
   imports: [
@@ -20,7 +23,10 @@ import { MessagingModule } from './modules/messaging/messaging.module';
     }),
     PrismaModule,
     RedisModule,
+    AuthModule,
     MessagingModule,
+    NotificationsModule,
+    OrdersModule,
     HealthModule,
   ],
 })

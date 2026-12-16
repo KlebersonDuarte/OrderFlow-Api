@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { OrderStatus } from '../../generated/prisma/client';
 import { OrderNotificationJob } from './messaging.service';
 
 export type NotificationProcessingResult = 'created' | 'duplicate';
@@ -51,7 +52,7 @@ export class NotificationService {
           );
         }
 
-        const content = this.buildContent(payload, order.code, order.status);
+        const content = this.buildContent(payload, order.code, payload.status ?? order.status);
 
         await transaction.notification.create({
           data: {
@@ -118,6 +119,12 @@ export class NotificationService {
       !UUID_PATTERN.test(payload.orderId)
     ) {
       throw new Error('Notification job payload contains an invalid identifier');
+    }
+
+    if (
+      payload.status !== undefined && !Object.values(OrderStatus).includes(payload.status)
+    ) {
+      throw new Error('Notification job payload contains an invalid order status');
     }
 
     if (

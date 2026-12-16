@@ -14,7 +14,9 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main.js",
-    "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\"",
+    "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.mjs\"",
+    "typecheck": "tsc --noEmit --incremental false",
+    "verify": "node scripts/test-isolated.mjs --verify",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
@@ -26,6 +28,7 @@
     "test:cov": "vitest run --coverage --config vitest.unit.config.mts",
     "test:e2e": "vitest run --config vitest.e2e.config.mts",
     "test:integration": "vitest run --config vitest.integration.config.mts",
+    "test:isolated": "node scripts/test-isolated.mjs",
     "prisma:validate": "prisma validate"
   },
   "dependencies": {
