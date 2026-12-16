@@ -180,6 +180,14 @@ npm.cmd run verify
 
 This command uses disposable PostgreSQL and Redis instances. It validates Prisma, generates the client, applies migrations, checks for schema drift, typechecks the application and tests, runs lint and all three test suites, then builds the application. It stops at the first failure and tears down the temporary Compose project. No local `.env` is required. For a filtered integration run, use `test:isolated` below.
 
+### Local order load test
+
+Run `npm run test:load` with Docker Desktop running. This starts an isolated database and queue, builds the app, then listens on a random loopback port. The script accepts no target URL. Sixteen test customers sign in before timing begins.
+
+Each stage runs 10 purchases per client at 1, 8 and 16 concurrent clients. A purchase makes three sequential HTTP requests to create an order, replay the same key and read the order. The JSON output reports throughput and nearest-rank p50, p95 and p99 latency in milliseconds. The test fails on unexpected responses, mismatched order IDs or totals, duplicate records or incomplete delivery within the 60-second drain window.
+
+The load generator and application share one Node process with routine logs disabled. Compare repeated runs on the same machine. This short closed-loop test does not establish production capacity.
+
 ### Unit tests
 
 ```powershell
