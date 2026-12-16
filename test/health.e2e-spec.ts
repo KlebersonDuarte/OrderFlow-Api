@@ -26,6 +26,16 @@ describe('Health endpoint (e2e)', () => {
     }
   });
 
+  it('serves uncached liveness independently of readiness', async () => {
+    if (!app) throw new Error('Nest application was not initialized');
+    const calls = healthService.check.mock.calls.length;
+    await request(app.getHttpServer())
+      .get('/api/health/live')
+      .expect('Cache-Control', 'no-store')
+      .expect(200, { status: 'ok' });
+    expect(healthService.check).toHaveBeenCalledTimes(calls);
+  });
+
   it('returns HTTP 200 when all dependencies are healthy', async () => {
     healthService.check.mockResolvedValueOnce({
       status: 'ok',
@@ -39,6 +49,7 @@ describe('Health endpoint (e2e)', () => {
 
     await request(app.getHttpServer())
       .get('/api/health')
+      .expect('Cache-Control', 'no-store')
       .expect(200)
       .expect(({ body }) => {
         expect(body.status).toBe('ok');

@@ -37,9 +37,9 @@ The API derives the customer ID from the current session. Product codes resolve 
 ## Run locally (Windows PowerShell)
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 npm ci
-docker compose up -d
+docker compose up -d --wait
 npm run prisma:generate
 npx prisma migrate deploy
 npm run start:dev
@@ -50,9 +50,10 @@ The API listens on `http://localhost:3000`.
 ## HTTP endpoints
 
 - Swagger UI: `http://localhost:3000/api/docs`
-- Health check: `GET http://localhost:3000/api/health`
+- Liveness: `GET http://localhost:3000/api/health/live`
+- Readiness: `GET http://localhost:3000/api/health`
 
-The health endpoint reports dependency availability. It is an operational diagnostic, not a substitute for automated tests.
+Liveness checks that the HTTP process responds. Readiness requires Redis to respond to PING and PostgreSQL to resolve the application tables, including `order_requests` and `order_status_history`. A failed check or a dependency timeout of two seconds returns HTTP 503. If PostgreSQL is reachable but readiness reports it down, confirm the selected database and run `npx prisma migrate status`. Apply the committed migrations before starting a new version.
 
 ### Customer workflow
 

@@ -14,7 +14,7 @@ describe('HealthService', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    prisma.$queryRaw.mockResolvedValue([{ result: 1 }]);
+    prisma.$queryRaw.mockResolvedValue([{ ready: true }]);
     redis.ping.mockResolvedValue('PONG');
     service = new HealthService(
       prisma as unknown as PrismaService,
@@ -46,5 +46,41 @@ describe('HealthService', () => {
 
     expect(result.status).toBe('error');
     expect(result.dependencies).toEqual({ postgresql: 'up', redis: 'down' });
+  });
+
+  it('rejects an incomplete database and an unexpected Redis reply', async () => {
+    prisma.$queryRaw.mockResolvedValue([{ ready: false }]);
+    redis.ping.mockResolvedValue('unexpected');
+    expect(await service.check()).toMatchObject({
+      status: 'error',
+      dependencies: { postgresql: 'down', redis: 'down' },
+    });
+  });
+
+  it('bounds wait time, shares stuck probes and recovers once the operation completes', async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (value: string) => void;
+      redis.ping.mockReturnValueOnce(
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const first = service.check();
+      const second = service.check();
+      await vi.advanceTimersByTimeAsync(2000);
+      const results = await Promise.all([first, second, service.check()]);
+      for (const result of results) {
+        expect(result.dependencies).toEqual({ postgresql: 'up', redis: 'down' });
+      }
+      expect(redis.ping).toHaveBeenCalledOnce();
+      finish('PONG');
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await service.check()).status).toBe('ok');
+      expect(redis.ping).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

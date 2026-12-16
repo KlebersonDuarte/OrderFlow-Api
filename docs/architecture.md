@@ -107,6 +107,8 @@ The BullMQ connection is configured separately from the application Redis servic
 
 ## Reliability considerations
 
+Use `GET /api/health/live` for process liveness and `GET /api/health` for readiness. Both responses disable caching. The readiness probes run concurrently with two-second deadlines. Concurrent callers share an outstanding probe. A timed-out probe remains unavailable until the underlying operation settles, limiting work queued at the database or Redis driver. The PostgreSQL probe checks table visibility without reading customer data. Schema comparison during integration testing checks migration drift separately.
+
 - PostgreSQL remains the durable source of truth for business state and Outbox records.
 - The queue may deliver a job more than once; consumers must remain idempotent.
 - Deterministic BullMQ job IDs reduce duplicate enqueueing while a corresponding job is retained, but do not replace database idempotency.
