@@ -8,8 +8,9 @@ import process from 'node:process';
 const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);
 const verify = args[0] === '--verify';
-if (verify && (!process.env.npm_execpath || args.length !== 1)) {
-  throw new Error('Use npm run verify without filters or npm run test:isolated -- <filter>.');
+const load = args[0] === '--load';
+if ((verify || load) && (!process.env.npm_execpath || args.length !== 1)) {
+  throw new Error('Use npm scripts without filters or npm run test:isolated -- <filter>.');
 }
 
 const project = 'orderflow-test-' + randomUUID();
@@ -88,7 +89,12 @@ try {
     'prisma/schema.prisma',
     '--exit-code',
   );
-  if (verify) {
+  if (load) {
+    run(process.execPath, [env.npm_execpath, 'run', 'build']);
+    Object.assign(process.env, env);
+    const { runLoad } = await import('./load.mjs');
+    await runLoad();
+  } else if (verify) {
     for (const script of [
       'typecheck',
       'lint',
