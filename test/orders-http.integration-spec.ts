@@ -179,6 +179,64 @@ describe('Customer orders (HTTP integration)', () => {
       .send({ status });
   }
 
+  function history(id: string, token = customer) {
+    return request(app.getHttpServer())
+      .get(`/api/orders/${id}/history`)
+      .set('Authorization', token);
+  }
+
+  it('returns the recorded transitions only to the owner, without internal identifiers', async () => {
+    const id = await createPendingOrder();
+    await request(app.getHttpServer()).get(`/api/orders/${id}/history`).expect(401);
+    await history(id, other).expect(404);
+    await history(id, admin).expect(404);
+    await history(randomUUID()).expect(404);
+    await history('invalid').expect(400);
+    await change(id, admin, 'PROCESSING').expect(200);
+    await change(id, admin, 'COMPLETED').expect(200);
+
+    const { body } = await history(id).expect(200);
+    expect(body).toEqual([
+      { previousStatus: null, status: 'PENDING', actorRole: 'USER', changedAt: expect.any(String) },
+      {
+        previousStatus: 'PENDING',
+        status: 'PROCESSING',
+        actorRole: 'ADMIN',
+        changedAt: expect.any(String),
+      },
+      {
+        previousStatus: 'PROCESSING',
+        status: 'COMPLETED',
+        actorRole: 'ADMIN',
+        changedAt: expect.any(String),
+      },
+    ]);
+    const rows = await prisma.orderStatusEntry.findMany({
+      where: { orderId: id },
+      orderBy: { id: 'asc' },
+      select: { actorId: true, changedAt: true },
+    });
+    expect(rows.map((row) => row.actorId)).toEqual([ids[0], ids[2], ids[2]]);
+    rows.forEach((row, index) => expect(row.changedAt.toISOString()).toBe(body[index].changedAt));
+  });
+
+  it('does not invent a creation record for a pre-history order', async () => {
+    const { id } = await prisma.order.create({
+      data: { userId: ids[0], code: 'OF-' + randomUUID().slice(0, 18) },
+    });
+    await history(id).expect(200, []);
+    await change(id, customer, 'CANCELED').expect(200);
+    const { body } = await history(id).expect(200);
+    expect(body).toEqual([
+      {
+        previousStatus: 'PENDING',
+        status: 'CANCELED',
+        actorRole: 'USER',
+        changedAt: expect.any(String),
+      },
+    ]);
+  });
+
   it('only lets a customer cancel their own pending order once', async () => {
     const id = await createPendingOrder();
     await request(app.getHttpServer())
@@ -246,6 +304,9 @@ describe('Customer orders (HTTP integration)', () => {
     });
     expect(events).toHaveLength(1);
     expect(events[0].payload).toMatchObject({ status: order.status });
+    const { body } = await history(id).expect(200);
+    expect(body).toHaveLength(2);
+    expect(body[1].status).toBe(order.status);
   });
 
   it('rolls back the status if event persistence fails', async () => {
@@ -261,6 +322,8 @@ describe('Customer orders (HTTP integration)', () => {
       append.mockRestore();
     }
     expect((await prisma.order.findUniqueOrThrow({ where: { id } })).status).toBe('PENDING');
+    const { body } = await history(id).expect(200);
+    expect(body).toEqual([expect.objectContaining({ previousStatus: null, status: 'PENDING' })]);
     expect(
       await prisma.outboxEvent.count({
         where: { aggregateId: id, eventType: 'ORDER_STATUS_CHANGED' },
@@ -291,6 +354,7 @@ describe('Customer orders (HTTP integration)', () => {
       expect(order).not.toHaveProperty('request');
       expect(await prisma.order.count({ where: { userId: ids[0], description } })).toBe(1);
       expect(await prisma.orderItem.count({ where: { orderId: order.id } })).toBe(2);
+      expect(await prisma.orderStatusEntry.count({ where: { orderId: order.id } })).toBe(1);
       const events = await prisma.outboxEvent.findMany({ where: { aggregateId: order.id } });
       expect(events).toHaveLength(1);
       expect(events[0].eventType).toBe('ORDER_CREATED');

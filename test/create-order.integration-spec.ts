@@ -144,6 +144,7 @@ describe('Order creation (integration)', () => {
     expect(orderId).toBeDefined();
     expect(await prisma.order.count({ where: { userId } })).toBe(0);
     expect(await prisma.orderItem.count({ where: { orderId } })).toBe(0);
+    expect(await prisma.orderStatusEntry.count({ where: { orderId } })).toBe(0);
     expect(await prisma.outboxEvent.count({ where: { aggregateId: orderId } })).toBe(0);
   });
 });

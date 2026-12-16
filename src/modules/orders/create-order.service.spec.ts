@@ -9,7 +9,7 @@ const item = { productName: ' Teclado ', quantity: 2, unitPrice: '120.50' };
 
 function createSubject() {
   const transaction = {
-    user: { findUnique: vi.fn().mockResolvedValue({ id: userId, isActive: true }) },
+    user: { findUnique: vi.fn().mockResolvedValue({ id: userId, isActive: true, role: 'USER' }) },
     order: { create: vi.fn().mockResolvedValue({ id: 'order-1', userId }) },
   };
   const prisma = {
@@ -43,6 +43,7 @@ describe('CreateOrderService', () => {
         userId,
         description: 'Periféricos',
         status: 'PENDING',
+        history: { create: { status: 'PENDING', actorId: userId, actorRole: 'USER' } },
         totalAmount: new Prisma.Decimal('300.90'),
         items: {
           create: [

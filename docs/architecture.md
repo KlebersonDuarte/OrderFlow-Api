@@ -16,7 +16,7 @@ Registration normalizes the email and assigns USER. Passwords use asynchronous s
 
 `CreateOrderService.execute(userId, input)` accepts an optional description and a non-empty list of items. A trusted caller provides the user ID separately and supplies each product name, positive integer quantity and positive unit price as a decimal string with up to two fractional digits. The service calculates the total using Prisma Decimal and rejects values outside NUMERIC(12,2).
 
-The HTTP controller supplies the authenticated user ID and resolves product codes against the server catalog. It accepts up to 100 unique item codes. The database retains the item name and price used at checkout. Lists are paginated and restricted by owner. Looking up another customer's order returns 404.
+The HTTP controller supplies the authenticated user ID and `PlaceOrderService` resolves product codes against the server catalog. It accepts up to 100 unique item codes. The database retains the item name and price used at checkout. Customer lists are paginated and restricted by owner. Looking up another customer's order returns 404.
 
 ## Order request idempotency
 
@@ -30,6 +30,16 @@ This protects order creation. Worker idempotency separately protects delivery of
 
 A USER can cancel their own PENDING order. ADMIN can move an order from PENDING to PROCESSING and then COMPLETED. The update matches the required previous status and checks ownership for cancellation. A competing write that loses the race returns 409. The same transaction records ORDER_STATUS_CHANGED with the owner, order ID and new status. The worker uses that snapshot even if the order has advanced again. Older events without a status fall back to the current order.
 
+### Operations and history
+
+The admin queue reads only open orders. A Prisma field selection keeps account details, customer IDs and free-text descriptions out of the response. The admin can use a returned ID to request the next status. The conditional update still checks the current state if the queue view has become stale.
+
+Order creation and each transition write an `OrderStatusEntry` in the same transaction as the order and its Outbox event. The actor ID is internal. The owner sees the role recorded at the time, the previous status, the new status and the timestamp. A sequence orders entries even when timestamps match. Historical orders are not backfilled. The history is independent of BullMQ delivery and survives deletion of an actor account with a null actor reference. Deleting the order removes its history.
+
+### Notification inbox
+
+The unread count and list filter by the authenticated owner. Marking a notification as read updates only an unread row belonging to that account. A concurrent or repeated request reads back the first timestamp. Missing and foreign notification IDs both return 404.
+
 ## Transactional Outbox
 
 The Outbox prevents the database write and event record from becoming separate operations.
@@ -39,7 +49,7 @@ The Outbox prevents the database write and event record from becoming separate o
 1. Start a Prisma interactive transaction.
 2. Verify the user is active and persist the pending order and its items.
 3. Call `OutboxService.append(transaction, input)` with that same client to record `ORDER_CREATED` for the order with `{ userId, orderId }`.
-4. Commit the order, items and event together.
+4. Commit the order, items, initial status entry, optional request identity and event together.
 
 Integration tests verify rollback both when PostgreSQL rejects the event insert and when an error occurs after insertion but before commit. A successful transaction leaves a pending event for the dispatcher. The order service never publishes directly to Redis.
 
@@ -80,6 +90,8 @@ A successful enqueue is not equivalent to successful notification processing. Fa
 
 - `User` 1:N `Order`
 - `Order` 1:N `OrderItem`
+- `Order` 1:N `OrderStatusEntry`
+- `Order` 1:0..1 `OrderRequest`
 - `User` 1:N `Notification`
 - `Order` 1:N `Notification` (optional relation)
 - `OutboxEvent` stores integration-event metadata and JSON payloads.

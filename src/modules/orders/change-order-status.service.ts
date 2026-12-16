@@ -42,6 +42,15 @@ export class ChangeOrderStatusService {
         throw new ConflictException('O status atual do pedido não permite essa alteração.');
       }
 
+      await transaction.orderStatusEntry.create({
+        data: {
+          orderId: order.id,
+          actorId: actor.id,
+          actorRole: actor.role,
+          previousStatus: previous,
+          status: order.status,
+        },
+      });
       await this.outbox.append(transaction, {
         aggregateType: 'order',
         aggregateId: order.id,

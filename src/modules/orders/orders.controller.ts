@@ -96,4 +96,20 @@ export class OrdersController {
   ) {
     return this.changeStatus.execute(request.user, id, input.status);
   }
+
+  @Get(':id/history')
+  @ApiOperation({ summary: 'List recorded status changes for your order, oldest first.' })
+  async history(@Req() request: AuthenticatedRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const order = await this.prisma.order.findUnique({
+      where: { id, userId: request.user.id },
+      select: {
+        history: {
+          orderBy: { id: 'asc' },
+          select: { previousStatus: true, status: true, actorRole: true, changedAt: true },
+        },
+      },
+    });
+    if (!order) throw new NotFoundException('Pedido não encontrado.');
+    return order.history;
+  }
 }

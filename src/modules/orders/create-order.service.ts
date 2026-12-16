@@ -46,7 +46,7 @@ export class CreateOrderService {
     return this.prisma.$transaction(async (transaction) => {
       const user = await transaction.user.findUnique({
         where: { id: userId },
-        select: { id: true, isActive: true },
+        select: { id: true, isActive: true, role: true },
       });
       if (!user?.isActive) {
         throw new UnauthorizedException('An active user is required to create an order');
@@ -60,6 +60,7 @@ export class CreateOrderService {
           status: 'PENDING',
           totalAmount,
           items: { create: items },
+          history: { create: { status: 'PENDING', actorId: user.id, actorRole: user.role } },
           request: identity ? { create: identity } : undefined,
         },
         include: { items: { orderBy: { id: 'asc' } } },
