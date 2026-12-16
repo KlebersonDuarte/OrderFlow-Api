@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Job, Queue } from 'bullmq';
+import { OrderStatus } from '../../generated/prisma/client';
 import {
   NOTIFICATION_JOB_NAMES,
   NOTIFICATIONS_QUEUE,
@@ -12,6 +13,7 @@ export interface OrderNotificationJob {
   eventType: OrderOutboxEventType;
   userId: string;
   orderId: string;
+  status?: OrderStatus;
 }
 
 export interface PublishableOutboxEvent {
@@ -44,8 +46,7 @@ export class MessagingService {
       {
         eventId: event.id,
         eventType,
-        userId: payload.userId,
-        orderId: payload.orderId,
+        ...payload,
       },
       {
         // The prefix avoids numeric-only IDs and the colon separator reserved by BullMQ.
@@ -56,7 +57,7 @@ export class MessagingService {
 
   private parseOrderPayload(
     payload: unknown,
-  ): { userId: string; orderId: string } {
+  ): Pick<OrderNotificationJob, 'userId' | 'orderId' | 'status'> {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('Outbox event payload must be a JSON object');
     }
@@ -71,9 +72,14 @@ export class MessagingService {
       throw new Error('Outbox event payload must contain a valid orderId');
     }
 
+    if (data.status !== undefined && !Object.values(OrderStatus).includes(data.status as OrderStatus)) {
+      throw new Error('Outbox event payload contains an invalid order status');
+    }
+
     return {
       userId: data.userId,
       orderId: data.orderId,
+      ...(data.status !== undefined ? { status: data.status as OrderStatus } : {}),
     };
   }
 }

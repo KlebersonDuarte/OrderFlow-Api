@@ -6,17 +6,20 @@ import {
   NotFoundException,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PageDto } from '../../common/page.dto';
 import { PRODUCT_CATALOG } from '../../config/product-catalog';
 import { PrismaService } from '../../database/prisma.service';
 import type { Order, OrderItem } from '../../generated/prisma/client';
 import { SessionGuard, type AuthenticatedRequest } from '../auth/session.guard';
+import { ChangeOrderStatusDto } from './change-order-status.dto';
+import { ChangeOrderStatusService } from './change-order-status.service';
 import { CreateOrderDto } from './create-order.dto';
 import { CreateOrderService } from './create-order.service';
 
@@ -35,6 +38,7 @@ function orderDetails(order: Order & { items: OrderItem[] }) {
 export class OrdersController {
   constructor(
     private readonly createOrder: CreateOrderService,
+    private readonly changeStatus: ChangeOrderStatusService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -71,5 +75,15 @@ export class OrdersController {
     });
     if (!order) throw new NotFoundException('Pedido não encontrado.');
     return orderDetails(order);
+  }
+
+  @Patch(':id/status')
+  @ApiOperation({ summary: 'Customers cancel their own pending orders. Admins advance one step.' })
+  updateStatus(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @RequestBody() input: ChangeOrderStatusDto,
+  ) {
+    return this.changeStatus.execute(request.user, id, input.status);
   }
 }

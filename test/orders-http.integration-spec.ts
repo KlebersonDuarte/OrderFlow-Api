@@ -10,6 +10,8 @@ import { configureHttp } from '../src/configure-http';
 import { PrismaService } from '../src/database/prisma.service';
 import { NOTIFICATIONS_QUEUE } from '../src/modules/messaging/messaging.constants';
 import { OutboxDispatcherService } from '../src/modules/messaging/outbox-dispatcher.service';
+import { OutboxService } from '../src/modules/messaging/outbox.service';
+import { ChangeOrderStatusService } from '../src/modules/orders/change-order-status.service';
 
 vi.hoisted(() => vi.stubEnv('OUTBOX_DISPATCHER_ENABLED', 'false'));
 
@@ -21,6 +23,7 @@ describe('Customer orders (HTTP integration)', () => {
   let prisma: PrismaService;
   let customer: string;
   let other: string;
+  let admin: string;
   const ids: string[] = [];
   const tokens: string[] = [];
 
@@ -46,6 +49,8 @@ describe('Customer orders (HTTP integration)', () => {
     prisma = app.get(PrismaService);
     customer = await register();
     other = await register();
+    admin = await register();
+    await prisma.user.update({ where: { id: ids[2] }, data: { role: 'ADMIN' } });
   });
 
   afterAll(async () => {
@@ -155,5 +160,110 @@ describe('Customer orders (HTTP integration)', () => {
       { timeout: 8000 },
     );
     await http.get('/api/notifications').set('Authorization', other).expect(200, []);
+  });
+
+  async function createPendingOrder(): Promise<string> {
+    const result = await request(app.getHttpServer())
+      .post('/api/orders')
+      .set('Authorization', customer)
+      .send(input)
+      .expect(201);
+    return result.body.id;
+  }
+
+  function change(id: string, token: string, status: string) {
+    return request(app.getHttpServer())
+      .patch(`/api/orders/${id}/status`)
+      .set('Authorization', token)
+      .send({ status });
+  }
+
+  it('only lets a customer cancel their own pending order once', async () => {
+    const id = await createPendingOrder();
+    await request(app.getHttpServer())
+      .patch(`/api/orders/${id}/status`)
+      .send({ status: 'CANCELED' })
+      .expect(401);
+    await change(id, other, 'CANCELED').expect(404);
+    await change(id, customer, 'PROCESSING').expect(403);
+    await change(id, admin, 'CANCELED').expect(403);
+    await change(id, customer, 'PENDING').expect(400);
+    await change(id, customer, 'CANCELED').expect(200, { id, status: 'CANCELED' });
+    await change(id, customer, 'CANCELED').expect(409);
+    await change(id, admin, 'PROCESSING').expect(409);
+    const events = await prisma.outboxEvent.findMany({
+      where: { aggregateId: id, eventType: 'ORDER_STATUS_CHANGED' },
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0].payload).toEqual({ userId: ids[0], orderId: id, status: 'CANCELED' });
+  });
+
+  it('preserves both status snapshots when the admin advances before delivery', async () => {
+    const id = await createPendingOrder();
+    await change(id, admin, 'COMPLETED').expect(409);
+    await change(id, admin, 'PROCESSING').expect(200, { id, status: 'PROCESSING' });
+    await change(id, customer, 'CANCELED').expect(409);
+    await change(id, admin, 'COMPLETED').expect(200, { id, status: 'COMPLETED' });
+    await change(id, admin, 'PROCESSING').expect(409);
+    await app.get(OutboxDispatcherService).dispatchPendingEvents();
+    await vi.waitFor(
+      async () => {
+        const response = await request(app.getHttpServer())
+          .get('/api/notifications')
+          .set('Authorization', customer)
+          .expect(200);
+        const updates = response.body.filter(
+          (entry: { orderId: string; type: string }) =>
+            entry.orderId === id && entry.type === 'ORDER_STATUS_CHANGED',
+        );
+        expect(updates).toHaveLength(2);
+        expect(updates).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ message: expect.stringContaining('PROCESSING') }),
+            expect.objectContaining({ message: expect.stringContaining('COMPLETED') }),
+          ]),
+        );
+      },
+      { timeout: 8000 },
+    );
+    await request(app.getHttpServer())
+      .get('/api/notifications')
+      .set('Authorization', admin)
+      .expect(200, []);
+  });
+
+  it('commits only one status event when cancellation and processing race', async () => {
+    const id = await createPendingOrder();
+    const responses = await Promise.all([
+      change(id, customer, 'CANCELED'),
+      change(id, admin, 'PROCESSING'),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const order = await prisma.order.findUniqueOrThrow({ where: { id } });
+    const events = await prisma.outboxEvent.findMany({
+      where: { aggregateId: id, eventType: 'ORDER_STATUS_CHANGED' },
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0].payload).toMatchObject({ status: order.status });
+  });
+
+  it('rolls back the status if event persistence fails', async () => {
+    const id = await createPendingOrder();
+    const append = vi
+      .spyOn(app.get(OutboxService), 'append')
+      .mockRejectedValueOnce(new Error('event failed'));
+    try {
+      await expect(
+        app.get(ChangeOrderStatusService).execute({ id: ids[0], role: 'USER' }, id, 'CANCELED'),
+      ).rejects.toThrow('event failed');
+    } finally {
+      append.mockRestore();
+    }
+    expect((await prisma.order.findUniqueOrThrow({ where: { id } })).status).toBe('PENDING');
+    expect(
+      await prisma.outboxEvent.count({
+        where: { aggregateId: id, eventType: 'ORDER_STATUS_CHANGED' },
+      }),
+    ).toBe(0);
   });
 });
