@@ -12,6 +12,7 @@ import { NOTIFICATIONS_QUEUE } from '../src/modules/messaging/messaging.constant
 import { OutboxDispatcherService } from '../src/modules/messaging/outbox-dispatcher.service';
 import { OutboxService } from '../src/modules/messaging/outbox.service';
 import { ChangeOrderStatusService } from '../src/modules/orders/change-order-status.service';
+import { PlaceOrderService } from '../src/modules/orders/place-order.service';
 
 vi.hoisted(() => vi.stubEnv('OUTBOX_DISPATCHER_ENABLED', 'false'));
 
@@ -265,5 +266,92 @@ describe('Customer orders (HTTP integration)', () => {
         where: { aggregateId: id, eventType: 'ORDER_STATUS_CHANGED' },
       }),
     ).toBe(0);
+  });
+
+  describe('Idempotency-Key', () => {
+    function submit(key: string, body: object = input, token = customer) {
+      return request(app.getHttpServer())
+        .post('/api/orders')
+        .set('Authorization', token)
+        .set('Idempotency-Key', key)
+        .send(body);
+    }
+
+    it('commits one order, event and notification for six concurrent attempts', async () => {
+      const key = randomUUID();
+      const description = randomUUID();
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, () => submit(key, { ...input, description })),
+      );
+      expect(responses.map((result) => result.status).sort()).toEqual([
+        200, 200, 200, 200, 200, 201,
+      ]);
+      const order = responses[0].body;
+      for (const response of responses) expect(response.body).toEqual(order);
+      expect(order).not.toHaveProperty('request');
+      expect(await prisma.order.count({ where: { userId: ids[0], description } })).toBe(1);
+      expect(await prisma.orderItem.count({ where: { orderId: order.id } })).toBe(2);
+      const events = await prisma.outboxEvent.findMany({ where: { aggregateId: order.id } });
+      expect(events).toHaveLength(1);
+      expect(events[0].eventType).toBe('ORDER_CREATED');
+      await app.get(OutboxDispatcherService).dispatchPendingEvents();
+      await vi.waitFor(
+        async () => {
+          expect(await prisma.notification.count({ where: { orderId: order.id } })).toBe(1);
+        },
+        { timeout: 8000 },
+      );
+    });
+
+    it('replays reordered lines, isolates accounts and returns the current order status', async () => {
+      const key = randomUUID();
+      const original = await submit(key).expect(201);
+      await submit(key, { items: [...input.items].reverse() }).expect(200, original.body);
+      await submit(key, { ...input, description: 'different' }).expect(409);
+      await submit(key, { items: [{ ...keyboard, quantity: 3 }] }).expect(409);
+      const independent = await submit(key, input, other).expect(201);
+      expect(independent.body.userId).toBe(ids[1]);
+      expect(independent.body.id).not.toBe(original.body.id);
+      await change(original.body.id, customer, 'CANCELED').expect(200);
+      const replay = await submit(key).expect(200);
+      expect(replay.body).toMatchObject({ id: original.body.id, status: 'CANCELED' });
+    });
+
+    it('rejects concurrent conflicting payloads and preserves the winning request', async () => {
+      const key = randomUUID();
+      const attempts = [input, { items: [keyboard] }];
+      const results = await Promise.all(attempts.map((body) => submit(key, body)));
+      expect(results.map((result) => result.status).sort()).toEqual([201, 409]);
+      const winner = results.findIndex((result) => result.status === 201);
+      await submit(key, attempts[winner]).expect(200, results[winner].body);
+      await submit(key, attempts[1 - winner]).expect(409);
+    });
+
+    it('does not reserve the key when the outbox write rolls back', async () => {
+      const key = randomUUID();
+      const before = await prisma.orderRequest.count({ where: { order: { userId: ids[0] } } });
+      const append = vi
+        .spyOn(app.get(OutboxService), 'append')
+        .mockRejectedValueOnce(new Error('outbox failed'));
+      try {
+        await expect(app.get(PlaceOrderService).execute(ids[0], input, key)).rejects.toThrow(
+          'outbox failed',
+        );
+      } finally {
+        append.mockRestore();
+      }
+      expect(await prisma.orderRequest.count({ where: { order: { userId: ids[0] } } })).toBe(
+        before,
+      );
+      const created = await submit(key).expect(201);
+      await submit(key).expect(200, created.body);
+    });
+
+    it('rejects invalid keys and keeps requests without a key independent', async () => {
+      await submit('invalid key').expect(400);
+      await submit('a'.repeat(129)).expect(400);
+      const first = await createPendingOrder();
+      expect(await createPendingOrder()).not.toBe(first);
+    });
   });
 });

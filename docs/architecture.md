@@ -18,6 +18,14 @@ Registration normalizes the email and assigns USER. Passwords use asynchronous s
 
 The HTTP controller supplies the authenticated user ID and resolves product codes against the server catalog. It accepts up to 100 unique item codes. The database retains the item name and price used at checkout. Lists are paginated and restricted by owner. Looking up another customer's order returns 404.
 
+## Order request idempotency
+
+`PlaceOrderService` hashes the authenticated user ID and the optional HTTP key together. A second hash covers the description and sorted pairs of product codes and quantities. Looking up the request before resolving catalog prices preserves previous purchases across price changes. A matching retry returns the current order, including the original item prices. A changed request returns 409.
+
+The `order_requests` primary key makes concurrent submissions compete in PostgreSQL. The request row, order, items and creation event share a single transaction. After a uniqueness conflict the losing caller looks up the winning order scoped to the same user. If no matching record exists, the original error propagates. Orders without a key skip this lookup and write. Existing orders need no backfill.
+
+This protects order creation. Worker idempotency separately protects delivery of a given notification event.
+
 ## Status changes
 
 A USER can cancel their own PENDING order. ADMIN can move an order from PENDING to PROCESSING and then COMPLETED. The update matches the required previous status and checks ownership for cancellation. A competing write that loses the race returns 409. The same transaction records ORDER_STATUS_CHANGED with the owner, order ID and new status. The worker uses that snapshot even if the order has advanced again. Older events without a status fall back to the current order.

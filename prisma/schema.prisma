@@ -57,6 +57,7 @@ model Order {
   userId      String      @map("user_id") @db.Uuid
   user        User        @relation(fields: [userId], references: [id], onDelete: Restrict)
   items       OrderItem[]
+  request     OrderRequest?
   notifications Notification[]
   createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -64,6 +65,15 @@ model Order {
   @@index([userId, createdAt])
   @@index([status, createdAt])
   @@map("orders")
+}
+
+model OrderRequest {
+  keyHash     String @id @map("key_hash") @db.Char(64)
+  requestHash String @map("request_hash") @db.Char(64)
+  orderId     String @unique @map("order_id") @db.Uuid
+  order       Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("order_requests")
 }
 
 model OrderItem {

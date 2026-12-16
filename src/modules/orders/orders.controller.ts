@@ -1,6 +1,5 @@
 import {
   Body as RequestBody,
-  BadRequestException,
   Controller,
   Get,
   NotFoundException,
@@ -10,18 +9,27 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiHeader,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import type { Response as ExpressResponse } from 'express';
 import { PageDto } from '../../common/page.dto';
-import { PRODUCT_CATALOG } from '../../config/product-catalog';
 import { PrismaService } from '../../database/prisma.service';
 import type { Order, OrderItem } from '../../generated/prisma/client';
 import { SessionGuard, type AuthenticatedRequest } from '../auth/session.guard';
 import { ChangeOrderStatusDto } from './change-order-status.dto';
 import { ChangeOrderStatusService } from './change-order-status.service';
 import { CreateOrderDto } from './create-order.dto';
-import { CreateOrderService } from './create-order.service';
+import { PlaceOrderService } from './place-order.service';
 
 function orderDetails(order: Order & { items: OrderItem[] }) {
   return {
@@ -37,22 +45,32 @@ function orderDetails(order: Order & { items: OrderItem[] }) {
 @Controller('orders')
 export class OrdersController {
   constructor(
-    private readonly createOrder: CreateOrderService,
+    private readonly placeOrder: PlaceOrderService,
     private readonly changeStatus: ChangeOrderStatusService,
     private readonly prisma: PrismaService,
   ) {}
 
   @Post()
-  async create(@Req() request: AuthenticatedRequest, @RequestBody() input: CreateOrderDto) {
-    const items = input.items.map(({ productCode, quantity }) => {
-      const product = PRODUCT_CATALOG.find((entry) => entry.productCode === productCode);
-      if (!product) throw new BadRequestException('Produto indisponível no catálogo.');
-      return { productName: product.productName, unitPrice: product.unitPrice, quantity };
-    });
-    const order = await this.createOrder.execute(request.user.id, {
-      description: input.description,
-      items,
-    });
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description: 'Reuse the same key when retrying one order. A UUID is recommended.',
+    schema: { type: 'string', pattern: '^[A-Za-z0-9._:-]{1,128}$' },
+  })
+  @ApiCreatedResponse({ description: 'New order created.' })
+  @ApiOkResponse({ description: 'Previously created order returned with its current status.' })
+  @ApiConflictResponse({ description: 'The key was used for a different request.' })
+  async create(
+    @Req() request: AuthenticatedRequest,
+    @RequestBody() input: CreateOrderDto,
+    @Res({ passthrough: true }) response: ExpressResponse,
+  ) {
+    const { order, replayed } = await this.placeOrder.execute(
+      request.user.id,
+      input,
+      request.get('Idempotency-Key'),
+    );
+    if (replayed) response.status(200);
     return orderDetails(order);
   }
 

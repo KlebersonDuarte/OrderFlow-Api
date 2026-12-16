@@ -51,7 +51,7 @@ describe('CreateOrderService', () => {
           ],
         },
       },
-      include: { items: true },
+      include: { items: { orderBy: { id: 'asc' } } },
     });
     expect(outbox.append).toHaveBeenCalledOnce();
     expect(outbox.append).toHaveBeenCalledWith(transaction, {

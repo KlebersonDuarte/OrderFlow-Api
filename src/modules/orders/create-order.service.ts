@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../database/prisma.service';
-import { Prisma } from '../../generated/prisma/client';
+import { type OrderRequest, Prisma } from '../../generated/prisma/client';
 import { OutboxService } from '../messaging/outbox.service';
 
 interface OrderItemInput {
@@ -25,7 +25,11 @@ export class CreateOrderService {
     private readonly outbox: OutboxService,
   ) {}
 
-  async execute(userId: string, input: CreateOrderInput) {
+  async execute(
+    userId: string,
+    input: CreateOrderInput,
+    identity?: Pick<OrderRequest, 'keyHash' | 'requestHash'>,
+  ) {
     if (!Array.isArray(input.items) || input.items.length === 0) {
       throw new Error('An order must have at least one item');
     }
@@ -56,8 +60,9 @@ export class CreateOrderService {
           status: 'PENDING',
           totalAmount,
           items: { create: items },
+          request: identity ? { create: identity } : undefined,
         },
-        include: { items: true },
+        include: { items: { orderBy: { id: 'asc' } } },
       });
 
       await this.outbox.append(transaction, {

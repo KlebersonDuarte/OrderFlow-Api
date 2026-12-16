@@ -83,6 +83,20 @@ Order and notification lists accept `page` and `pageSize`, defaulting to 1 and 2
 
 With the example catalog the expected total is `"300.90"`. To cancel, send `{"status":"CANCELED"}` to the status route while the order is pending. A separately provisioned ADMIN may advance `PENDING → PROCESSING → COMPLETED`. The test suite provisions its own administrator in the isolated database. No public role assignment endpoint exists.
 
+### Retrying order creation
+
+Set the optional `Idempotency-Key` header on `POST /api/orders`. Generate a new UUID for each intended purchase and reuse it only when retrying that purchase. A key is case-sensitive and accepts 1–128 letters (ASCII), digits, dots, underscores, colons or hyphens.
+
+| Request | Result |
+| --- | --- |
+| First successful request for this user and key | 201 with the new order |
+| Same key, description, product codes and quantities, in any item order | 200 with the original order ID, stored prices and current status |
+| Same user and key with different order data | 409, no additional order |
+| Another user with the same key | Independent purchase |
+| Missing key | Each accepted request creates a separate order |
+
+The key remains associated with the order, including after cancellation. Failed transactions leave the key available for retry. Apply the committed migrations before using the header on an existing development database.
+
 ## Environment variables
 
 | Variable | Purpose | Example |
