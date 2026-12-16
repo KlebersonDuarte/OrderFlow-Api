@@ -11,9 +11,14 @@ import { PrismaService } from '../src/database/prisma.service';
 import { NOTIFICATIONS_QUEUE } from '../src/modules/messaging/messaging.constants';
 import type { OrderNotificationJob } from '../src/modules/messaging/messaging.service';
 import { OutboxDispatcherService } from '../src/modules/messaging/outbox-dispatcher.service';
+import { MessagingOperationsService } from '../src/modules/messaging/messaging-operations.service';
 import { createTestAccount, type TestAccount } from './helpers/test-account';
 
-vi.hoisted(() => vi.stubEnv('OUTBOX_DISPATCHER_ENABLED', 'false'));
+vi.hoisted(() => {
+  vi.stubEnv('OUTBOX_DISPATCHER_ENABLED', 'false');
+  vi.stubEnv('MESSAGING_MONITOR_INTERVAL_MS', '0');
+  vi.stubEnv('MESSAGING_STALE_AFTER_MS', '60000');
+});
 
 describe('Messaging operations (HTTP integration)', () => {
   const path = '/api/admin/messaging';
@@ -73,6 +78,7 @@ describe('Messaging operations (HTTP integration)', () => {
         eventType: 'ORDER_CREATED',
         payload,
         status,
+        publishedAt: status === 'PUBLISHED' ? new Date(0) : null,
         attempts: status === 'FAILED' ? 8 : 1,
         lockedAt: status === 'PROCESSING' ? new Date(0) : null,
         lastError: status === 'FAILED' ? 'private details' : null,
@@ -126,6 +132,7 @@ describe('Messaging operations (HTTP integration)', () => {
     await createOrder(payload.orderId);
     const overview = await get().expect('Cache-Control', 'no-store').expect(200);
     expect(overview.body.outbox.failed).toBeGreaterThanOrEqual(1);
+    expect(overview.body.alerts).toContain('OUTBOX_FAILED');
     const failures = await get('/outbox/failed?pageSize=100').expect(200);
     expect(failures.body).toContainEqual({ id, attempts: 8, updatedAt: expect.any(String) });
     expect(JSON.stringify(failures.body)).not.toContain('private details');
@@ -166,6 +173,10 @@ describe('Messaging operations (HTTP integration)', () => {
     const overview = await get().expect(200);
     expect(overview.body.notifications.paused).toBe(false);
     expect(overview.body.notifications.counts.failed).toBeGreaterThanOrEqual(1);
+    expect(overview.body.alerts).toEqual(
+      expect.arrayContaining(['NOTIFICATION_FAILED', 'DELIVERY_OVERDUE']),
+    );
+    expect(await app.get(MessagingOperationsService).recoverMissingJobs(new Date())).toBe(0);
     const failures = await get('/notifications/failed')
       .expect('Cache-Control', 'no-store')
       .expect(200);
@@ -196,10 +207,54 @@ describe('Messaging operations (HTTP integration)', () => {
     );
   });
 
+  it('recovers a lost job only once, respecting the grace period and existing deliveries', async () => {
+    const operations = app.get(MessagingOperationsService);
+    const { id, payload } = await event('PUBLISHED');
+    await createOrder(payload.orderId);
+    const now = new Date();
+    await prisma.outboxEvent.update({ where: { id }, data: { publishedAt: now } });
+    expect(await operations.recoverMissingJobs(now)).toBe(0);
+    const later = new Date(now.getTime() + 61000);
+    const counts = await Promise.all([
+      operations.recoverMissingJobs(later),
+      operations.recoverMissingJobs(later),
+    ]);
+    expect(counts.sort()).toEqual([0, 1]);
+    expect(await prisma.outboxEvent.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      status: 'PENDING',
+      attempts: 0,
+      publishedAt: null,
+      payload,
+    });
+    await app.get(OutboxDispatcherService).dispatchPendingEvents();
+    await waitForState(id, 'completed');
+    await (await queue.getJob('outbox-' + id))!.remove();
+    expect(await operations.recoverMissingJobs(new Date(Date.now() + 61000))).toBe(0);
+    expect(await prisma.notification.count({ where: { sourceEventId: id } })).toBe(1);
+  });
+
+  it('preserves delayed jobs and never treats an unavailable queue as empty', async () => {
+    const { id, payload } = await event('PUBLISHED');
+    const operations = app.get(MessagingOperationsService);
+    await queue.add(
+      'order.created',
+      { eventId: id, eventType: 'ORDER_CREATED', ...payload },
+      { jobId: 'outbox-' + id, delay: 600000 },
+    );
+    const unavailable = vi.spyOn(queue, 'getJob').mockRejectedValueOnce(new Error('unavailable'));
+    await expect(operations.recoverMissingJobs(new Date())).rejects.toThrow('unavailable');
+    unavailable.mockRestore();
+    expect(await operations.recoverMissingJobs(new Date())).toBe(0);
+    expect((await prisma.outboxEvent.findUniqueOrThrow({ where: { id } })).status).toBe(
+      'PUBLISHED',
+    );
+  });
+
   it('reports expired leases but leaves recovery to the dispatcher', async () => {
     const { id } = await event('PROCESSING');
     const { body } = await get().expect(200);
     expect(body.outbox.expiredLeases).toBeGreaterThanOrEqual(1);
+    expect(body.alerts).toContain('LEASE_EXPIRED');
     await retry('/outbox/' + id + '/retry').expect(409);
   });
 });

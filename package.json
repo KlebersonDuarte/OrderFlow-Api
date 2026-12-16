@@ -33,6 +33,7 @@
     "db:backup": "node scripts/database.mjs backup",
     "db:restore": "node scripts/database.mjs restore",
     "test:backup": "node scripts/test-isolated.mjs --backup",
+    "test:redis-recovery": "node scripts/test-isolated.mjs --redis-recovery",
     "prisma:validate": "prisma validate"
   },
   "dependencies": {

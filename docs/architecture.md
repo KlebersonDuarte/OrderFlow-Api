@@ -90,7 +90,13 @@ A successful enqueue is not equivalent to successful notification processing. Fa
 
 The messaging controller requires both SessionGuard and AdminGuard, shared with the admin order queue. Read operations return operational metadata with caching disabled. The overview samples PostgreSQL and Redis independently. Pending counts include scheduled retries, while `oldestReadyAt` excludes future retries.
 
-For manual publication recovery, one conditional update changes only a FAILED row to PENDING, clears its lease and last error and renews its attempt budget. The dispatcher retains the event ID and payload. For processing recovery, BullMQ atomically checks the failed state and requeues the retained job with fresh attempts. This leaves publication state untouched. Both paths preserve the notification uniqueness key. A retry cannot restore jobs lost from Redis. Inspect failures again if the cause persists.
+For manual publication recovery, one conditional update changes only a FAILED row to PENDING, clears its lease and last error and renews its attempt budget. The dispatcher retains the event ID and payload. For processing recovery, BullMQ atomically checks the failed state and requeues the retained job with fresh attempts. This leaves publication state untouched. Both paths preserve the notification uniqueness key.
+
+### Delivery reconciliation
+
+The monitor uses the same snapshot as the ADMIN overview. Each instance records transitions in its local alert set and skips overlapping checks. A failed sample leaves previous alerts open. The next successful sample resolves cleared conditions. Alert state resets on restart. External collection and paging are deployment concerns.
+
+Only supported PUBLISHED events past the grace period without a linked notification are eligible. A UUID cursor moves through batches to avoid starvation behind retained jobs. A Redis lookup error aborts that batch. When a job is absent, a conditional PostgreSQL update rechecks eligibility before scheduling publication. The dispatcher keeps the original event and deterministic job ID. The unique notification key still protects against a late delivery racing with reconciliation. Disabling the dispatcher also disables automatic requeueing.
 
 ## Data model
 

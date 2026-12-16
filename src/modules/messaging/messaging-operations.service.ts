@@ -1,24 +1,42 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
+import { ConfigService } from '@nestjs/config';
 import { ErrorCode, Queue } from 'bullmq';
 import { isUUID } from 'class-validator';
 import type { PageDto } from '../../common/page.dto';
 import { PrismaService } from '../../database/prisma.service';
-import { NOTIFICATIONS_QUEUE, OUTBOX_DISPATCH_CONFIG } from './messaging.constants';
+import {
+  NOTIFICATIONS_QUEUE,
+  NOTIFICATION_JOB_NAMES,
+  OUTBOX_DISPATCH_CONFIG,
+} from './messaging.constants';
 import type { OrderNotificationJob } from './messaging.service';
 
 @Injectable()
 export class MessagingOperationsService {
   private readonly logger = new Logger(MessagingOperationsService.name);
+  private cursor?: string;
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
     @InjectQueue(NOTIFICATIONS_QUEUE) private readonly queue: Queue<OrderNotificationJob>,
   ) {}
 
+  private overdue(now: Date) {
+    const age = this.config.getOrThrow<number>('MESSAGING_STALE_AFTER_MS');
+    return {
+      status: 'PUBLISHED' as const,
+      publishedAt: { lte: new Date(now.getTime() - age) },
+      eventType: { in: Object.keys(NOTIFICATION_JOB_NAMES) },
+      notification: null,
+    };
+  }
+
   async overview() {
     const now = new Date();
-    const [groups, oldest, expiredLeases, counts, paused] = await Promise.all([
+    const overdue = this.overdue(now);
+    const [groups, oldest, expiredLeases, counts, paused, late] = await Promise.all([
       this.prisma.outboxEvent.groupBy({
         by: ['status'],
         where: { status: { in: ['PENDING', 'PROCESSING', 'FAILED'] } },
@@ -37,13 +55,22 @@ export class MessagingOperationsService {
       }),
       this.queue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed'),
       this.queue.isPaused(),
+      this.prisma.outboxEvent.findFirst({ where: overdue, select: { id: true } }),
     ]);
     const totals = { PENDING: 0, PROCESSING: 0, FAILED: 0 };
     for (const group of groups) {
       if (group.status !== 'PUBLISHED') totals[group.status] = group._count;
     }
+    const alerts: string[] = [];
+    if (totals.FAILED) alerts.push('OUTBOX_FAILED');
+    if (expiredLeases) alerts.push('LEASE_EXPIRED');
+    if (oldest && oldest.availableAt <= overdue.publishedAt.lte) alerts.push('OUTBOX_DELAYED');
+    if (counts.failed) alerts.push('NOTIFICATION_FAILED');
+    if (paused) alerts.push('QUEUE_PAUSED');
+    if (late) alerts.push('DELIVERY_OVERDUE');
     return {
       observedAt: now,
+      alerts,
       outbox: {
         pending: totals.PENDING,
         processing: totals.PROCESSING,
@@ -53,6 +80,38 @@ export class MessagingOperationsService {
       },
       notifications: { paused, counts },
     };
+  }
+
+  async recoverMissingJobs(now: Date) {
+    const overdue = this.overdue(now);
+    const take = OUTBOX_DISPATCH_CONFIG.BATCH_SIZE;
+    // Advance past retained jobs so a page of failures cannot starve later deliveries.
+    const candidates = await this.prisma.outboxEvent.findMany({
+      where: { ...overdue, ...(this.cursor && { id: { gt: this.cursor } }) },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+      take,
+    });
+    const jobs = await Promise.all(candidates.map(({ id }) => this.queue.getJob('outbox-' + id)));
+    const missing = candidates.filter((_, i) => !jobs[i]).map(({ id }) => id);
+    let recovered = 0;
+    if (missing.length) {
+      // Recheck delivery and publication state atomically after the Redis lookup.
+      const result = await this.prisma.outboxEvent.updateMany({
+        where: { ...overdue, id: { in: missing } },
+        data: {
+          status: 'PENDING',
+          attempts: 0,
+          publishedAt: null,
+          availableAt: new Date(),
+          lockedAt: null,
+          lastError: null,
+        },
+      });
+      recovered = result.count;
+    }
+    this.cursor = candidates.length === take ? candidates.at(-1)?.id : undefined;
+    return recovered;
   }
 
   failedEvents({ page, pageSize }: PageDto) {

@@ -180,7 +180,22 @@ Use an active ADMIN session for the following routes. Failure lists support `pag
 
 Investigate the cause before retrying. Check dependency readiness, dispatcher configuration, queue pause state and worker logs. Send a single POST without a body to the affected stage. HTTP 202 acknowledges scheduling. Check the queue again and look for a notification creation or duplicate log. A missing record returns 404 and an incompatible state returns 409. Expired leases are recovered by the dispatcher. Jobs without a valid matching event ID require separate investigation.
 
-Counts reflect the state when queried. Completed jobs expire according to BullMQ retention. For continuous alerting, configure an external monitor to watch failures and growing backlog age.
+Counts reflect the state when queried. Completed jobs expire according to BullMQ retention. The overview also reports current `alerts`. The background monitor emits JSON records on state changes. Route `messaging.alert_opened` and `messaging.alert_resolved` from your log collector to the appropriate on-call destination. Monitor `/api/health` independently to detect a stopped process.
+
+| Alert code | Check |
+| --- | --- |
+| `OUTBOX_FAILED`, `NOTIFICATION_FAILED` | Review the corresponding failure list before retrying. |
+| `LEASE_EXPIRED`, `OUTBOX_DELAYED` | Inspect dispatcher availability and publication throughput. |
+| `QUEUE_PAUSED`, `DELIVERY_OVERDUE` | Check the queue, worker logs and Redis connectivity. |
+| `MONITOR_STALLED`, `MONITOR_FAILED` | The previous sample is still running or a check failed. These monitor errors appear in logs. |
+
+### Recovery after Redis data loss
+
+The monitor samples every 30 seconds by default. Set `MESSAGING_MONITOR_INTERVAL_MS=0` to disable periodic checks or choose 1000–3600000 ms. `MESSAGING_STALE_AFTER_MS` controls the grace period for late deliveries and pending publication alerts, default 60000 ms (range 1000–86400000).
+
+With the dispatcher enabled, the monitor checks up to 25 overdue published events per cycle. An event without a notification or a Redis job returns to PENDING for normal publication. Existing failed jobs still require a deliberate retry. Sessions lost with Redis require a new login. Rate-limit counters also start over. Recovery depends on the original PostgreSQL records.
+
+Run `npm run test:redis-recovery` to publish 26 orders to a paused queue and restart the compiled app with a fresh Redis instance, preserving the temporary PostgreSQL database. The drill verifies automatic delivery, alert resolution and the customer's unread count. Both Redis instances are disposable.
 
 ## Automated tests
 
@@ -254,7 +269,7 @@ npm run test:cov
 
 GitHub Actions runs on pushes to `main`, `feat/**` and `fix/**`, on pull requests targeting `main`, and manually through `workflow_dispatch`. It provisions PostgreSQL and Redis service containers, installs the lockfile with `npm ci`, validates Prisma, applies committed migrations, checks for schema drift, typechecks the application and tests, runs lint and all test suites, and builds the application.
 
-A separate CI job runs the isolated backup rehearsal and the order load test. It checks correctness and delivery without imposing machine-specific latency limits.
+A separate CI job runs the isolated backup, order load and Redis recovery drills. It checks correctness and delivery without imposing machine-specific latency limits.
 
 ## Infrastructure
 

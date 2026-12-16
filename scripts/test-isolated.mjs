@@ -10,7 +10,8 @@ const args = process.argv.slice(2);
 const verify = args[0] === '--verify';
 const load = args[0] === '--load';
 const backup = args[0] === '--backup';
-if ((verify || load || backup) && (!process.env.npm_execpath || args.length !== 1)) {
+const recovery = args[0] === '--redis-recovery';
+if ((verify || load || backup || recovery) && (!process.env.npm_execpath || args.length !== 1)) {
   throw new Error('Use npm scripts without filters or npm run test:isolated -- <filter>.');
 }
 
@@ -24,6 +25,18 @@ const env = {
   OUTBOX_DISPATCHER_ENABLED: 'true',
 };
 
+const freshRedis = `
+  fresh-redis:
+    image: redis:7.4-alpine
+    ports:
+      - "127.0.0.1::6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+`;
+
 const override = `
 services:
   postgres:
@@ -32,6 +45,7 @@ services:
   redis:
     ports: !override
       - "127.0.0.1::6379"
+${recovery ? freshRedis : ''}
 `;
 
 function run(command, args, input, capture = false) {
@@ -94,7 +108,16 @@ try {
     'prisma/schema.prisma',
     '--exit-code',
   );
-  if (load) {
+  if (recovery) {
+    run(process.execPath, [env.npm_execpath, 'run', 'build']);
+    env.OUTBOX_POLL_INTERVAL_MS = '200';
+    env.MESSAGING_MONITOR_INTERVAL_MS = '1000';
+    env.MESSAGING_STALE_AFTER_MS = '1000';
+    env.DRILL_PASSWORD = randomUUID();
+    run(process.execPath, ['scripts/test-redis-recovery.mjs', 'seed']);
+    env.REDIS_URL = `redis://${address('fresh-redis', '6379')}`;
+    run(process.execPath, ['scripts/test-redis-recovery.mjs', 'recover']);
+  } else if (load) {
     run(process.execPath, [env.npm_execpath, 'run', 'build']);
     Object.assign(process.env, env);
     const { runLoad } = await import('./load.mjs');
