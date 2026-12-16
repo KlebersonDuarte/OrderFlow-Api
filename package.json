@@ -29,6 +29,7 @@
     "test:e2e": "vitest run --config vitest.e2e.config.mts",
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "test:isolated": "node scripts/test-isolated.mjs",
+    "pretest:load": "node --test scripts/load-goals.test.mjs",
     "test:load": "node scripts/test-isolated.mjs --load",
     "db:backup": "node scripts/database.mjs backup",
     "db:restore": "node scripts/database.mjs restore",
