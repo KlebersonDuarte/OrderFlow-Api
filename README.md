@@ -68,7 +68,9 @@ All routes use the `/api` prefix. In Swagger, register and log in, then paste th
 | `POST /orders` | Create a pending order for the current user. |
 | `GET /orders` and `GET /orders/{id}` | Own orders only. The detail includes item snapshots. |
 | `PATCH /orders/{id}/status` | Send a target status. A USER can cancel their own pending order. An ADMIN can advance orders one step. |
-| `GET /notifications` | Current user's notifications, available after asynchronous processing. |
+| `GET /notifications` | Own notifications. Use `read=true` or `read=false` to filter by read state. |
+| `GET /notifications/unread-count` | Number of unread notifications across all pages, returned as `{"count":2}`. |
+| `PATCH /notifications/{id}/read` | Mark an owned notification as read. Repeated calls preserve the first `readAt` value. |
 
 Order and notification lists accept `page` and `pageSize`, defaulting to 1 and 20 with up to 100 records per page. Submit each product code once. Prices, totals, owner IDs and status are rejected in creation requests.
 
