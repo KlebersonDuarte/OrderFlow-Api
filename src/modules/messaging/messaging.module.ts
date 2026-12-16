@@ -10,6 +10,7 @@ import { NOTIFICATIONS_QUEUE } from './messaging.constants';
 import { AuthModule } from '../auth/auth.module';
 import { MessagingOperationsController } from './messaging-operations.controller';
 import { MessagingOperationsService } from './messaging-operations.service';
+import { DeliveryMonitor } from './delivery-monitor.service';
 
 function parseRedisConnection(redisUrl: string) {
   const parsedUrl = new URL(redisUrl);
@@ -52,6 +53,7 @@ function parseRedisConnection(redisUrl: string) {
   ],
   controllers: [MessagingOperationsController],
   providers: [
+    DeliveryMonitor,
     MessagingOperationsService,
     MessagingService,
     OutboxService,
