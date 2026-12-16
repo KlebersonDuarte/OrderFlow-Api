@@ -6,6 +6,12 @@ import { dirname, resolve } from 'node:path';
 import process from 'node:process';
 
 const require = createRequire(import.meta.url);
+const args = process.argv.slice(2);
+const verify = args[0] === '--verify';
+if (verify && (!process.env.npm_execpath || args.length !== 1)) {
+  throw new Error('Use npm run verify without filters or npm run test:isolated -- <filter>.');
+}
+
 const project = 'orderflow-test-' + randomUUID();
 const env = {
   ...process.env,
@@ -70,6 +76,7 @@ try {
   env.DATABASE_URL = `postgresql://${env.POSTGRES_USER}:${env.POSTGRES_PASSWORD}@${db}/${env.POSTGRES_DB}?schema=public`;
   env.REDIS_URL = `redis://${address('redis', '6379')}`;
 
+  if (verify) cli('prisma', 'validate');
   cli('prisma', 'generate');
   cli('prisma', 'migrate', 'deploy');
   cli(
@@ -81,7 +88,20 @@ try {
     'prisma/schema.prisma',
     '--exit-code',
   );
-  cli('vitest', 'run', '--config', 'vitest.integration.config.mts', ...process.argv.slice(2));
+  if (verify) {
+    for (const script of [
+      'typecheck',
+      'lint',
+      'test:unit',
+      'test:e2e',
+      'test:integration',
+      'build',
+    ]) {
+      run(process.execPath, [env.npm_execpath, 'run', script]);
+    }
+  } else {
+    cli('vitest', 'run', '--config', 'vitest.integration.config.mts', ...args);
+  }
 } finally {
   compose('down', '--volumes');
 }

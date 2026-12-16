@@ -152,6 +152,16 @@ The dispatcher and the worker have separate retry mechanisms: publication retrie
 
 ## Automated tests
 
+### Full local verification
+
+After `npm ci`, start Docker Desktop with Compose support for `!override`. From the repository root on Windows, run:
+
+```powershell
+npm.cmd run verify
+```
+
+This command uses disposable PostgreSQL and Redis instances. It validates Prisma, generates the client, applies migrations, checks for schema drift, typechecks the application and tests, runs lint and all three test suites, then builds the application. It stops at the first failure and tears down the temporary Compose project. No local `.env` is required. For a filtered integration run, use `test:isolated` below.
+
 ### Unit tests
 
 ```powershell
@@ -186,9 +196,10 @@ npm run test:integration
 
 The integration suite verifies health checks, dispatcher concurrency, order creation and rollback, and real BullMQ processing and replay. To run just the order flow, use `npm run test:integration -- test/create-order.integration-spec.ts` in the same isolated environment.
 
-### Lint and build
+### Typecheck, lint and build
 
 ```powershell
+npm run typecheck
 npm run lint
 npm run build
 ```
@@ -201,7 +212,7 @@ npm run test:cov
 
 ## Continuous integration
 
-GitHub Actions runs on pushes to `main`, `feat/**` and `fix/**`, on pull requests targeting `main`, and manually through `workflow_dispatch`. It provisions PostgreSQL and Redis service containers, installs the lockfile with `npm ci`, validates Prisma, applies committed migrations, runs lint and all test suites, and builds the application.
+GitHub Actions runs on pushes to `main`, `feat/**` and `fix/**`, on pull requests targeting `main`, and manually through `workflow_dispatch`. It provisions PostgreSQL and Redis service containers, installs the lockfile with `npm ci`, validates Prisma, applies committed migrations, checks for schema drift, typechecks the application and tests, runs lint and all test suites, and builds the application.
 
 ## Infrastructure
 
