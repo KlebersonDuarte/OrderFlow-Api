@@ -18,9 +18,7 @@ function createJob(name = 'order.created', data: unknown = payload) {
 
 describe('NotificationProcessor', () => {
   it('delegates a valid order-created job to the notification service', async () => {
-    const logSpy = vi
-      .spyOn(Logger.prototype, 'log')
-      .mockImplementation(() => undefined);
+    const logSpy = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
 
     const notificationService = {
       processOrderNotification: vi.fn().mockResolvedValue('created'),
@@ -34,11 +32,22 @@ describe('NotificationProcessor', () => {
 
     expect(notificationService.processOrderNotification).toHaveBeenCalledWith(payload);
 
-    expect(logSpy).toHaveBeenCalledWith(
-      expect.stringContaining(
-      `Notification created for outbox event ${payload.eventId}`,
-      ),
-    );
+    expect(logSpy).toHaveBeenCalledWith({
+      event: 'notification.created',
+      eventId: payload.eventId,
+    });
+  });
+
+  it('omits malformed identifiers and payload fields from failure logs', () => {
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const processor = new NotificationProcessor({} as NotificationService);
+    processor.onFailure(createJob('order.created', { ...payload, eventId: 'private-value' }));
+    expect(error).toHaveBeenCalledWith({
+      event: 'notification.attempt_failed',
+      eventId: undefined,
+      attempts: undefined,
+    });
+    processor.onFailure(undefined);
   });
 
   it('rejects a job whose name does not match its event type', async () => {

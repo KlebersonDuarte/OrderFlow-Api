@@ -1,8 +1,11 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { HttpErrorFilter, logRequest } from './common/http-logging';
 
 export function configureHttp(app: INestApplication) {
   app.setGlobalPrefix('api');
+  app.use(logRequest);
+  app.useGlobalFilters(new HttpErrorFilter(app.getHttpAdapter()));
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,

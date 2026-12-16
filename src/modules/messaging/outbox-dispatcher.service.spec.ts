@@ -19,7 +19,7 @@ function createDispatcher(eventAttempts = 1) {
   const prisma = {
     $queryRaw: vi.fn().mockResolvedValue([event]),
     outboxEvent: {
-      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      updateMany: vi.fn().mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 1 }),
     },
   };
 
@@ -42,11 +42,13 @@ function createDispatcher(eventAttempts = 1) {
 
 describe('OutboxDispatcherService', () => {
   it('claims an event, publishes it and marks it as published', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     const { service, prisma, messaging, event } = createDispatcher();
 
     const result = await service.dispatchPendingEvents();
 
     expect(messaging.publishOutboxEvent).toHaveBeenCalledWith(event);
+    expect(log).toHaveBeenCalledWith({ event: 'outbox.published', eventId: event.id, attempts: 1 });
     expect(prisma.$queryRaw).toHaveBeenCalledOnce();
     expect(prisma.outboxEvent.updateMany).toHaveBeenCalledTimes(2);
 
@@ -72,15 +74,11 @@ describe('OutboxDispatcherService', () => {
   });
 
   it('schedules a retry when publishing to BullMQ fails', async () => {
-    const warnSpy = vi
-      .spyOn(Logger.prototype, 'warn')
-      .mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
     const { service, prisma, messaging, event } = createDispatcher();
 
-    messaging.publishOutboxEvent.mockRejectedValue(
-      new Error('Redis unavailable'),
-    );
+    messaging.publishOutboxEvent.mockRejectedValue(new Error('Redis unavailable'));
 
     const result = await service.dispatchPendingEvents();
     const retryUpdate = prisma.outboxEvent.updateMany.mock.calls[1][0];
@@ -93,7 +91,7 @@ describe('OutboxDispatcherService', () => {
 
     expect(retryUpdate.data.status).toBe('PENDING');
     expect(retryUpdate.data.lockedAt).toBeNull();
-    expect(retryUpdate.data.lastError).toBe('Redis unavailable');
+    expect(retryUpdate.data.lastError).toBe('Publication failed');
     expect(retryUpdate.data.availableAt).toBeInstanceOf(Date);
 
     expect(result).toEqual({
@@ -103,33 +101,34 @@ describe('OutboxDispatcherService', () => {
       failed: 0,
     });
 
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('retry 1/8 scheduled in 1000ms'),
-    );
+    expect(warnSpy).toHaveBeenCalledWith({
+      event: 'outbox.retry_scheduled',
+      eventId: event.id,
+      attempts: 1,
+      delayMs: 1000,
+    });
   });
 
   it('marks a publish event as failed when the maximum attempts are exhausted', async () => {
-    const errorSpy = vi
-      .spyOn(Logger.prototype, 'error')
-      .mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     const { service, prisma, messaging } = createDispatcher(8);
 
-    messaging.publishOutboxEvent.mockRejectedValue(
-      new Error('Invalid event payload'),
-    );
+    messaging.publishOutboxEvent.mockRejectedValue(new Error('Invalid event payload'));
 
     const result = await service.dispatchPendingEvents();
     const retryUpdate = prisma.outboxEvent.updateMany.mock.calls[1][0];
 
     expect(retryUpdate.data.status).toBe('FAILED');
-    expect(retryUpdate.data.lastError).toBe('Invalid event payload');
+    expect(retryUpdate.data.lastError).toBe('Publication failed');
     expect(result.failed).toBe(1);
     expect(result.retryScheduled).toBe(0);
 
     expect(errorSpy).toHaveBeenCalledOnce();
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('failed after 8 publish attempts'),
-    );
+    expect(errorSpy).toHaveBeenCalledWith({
+      event: 'outbox.failed',
+      eventId: 'event-123',
+      attempts: 8,
+    });
   });
 });

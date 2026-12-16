@@ -105,6 +105,12 @@ Redis backs BullMQ, session lookups and rate counters. Session keys and counters
 
 The BullMQ connection is configured separately from the application Redis service because queue workers have different connection requirements from ordinary cache commands.
 
+## Structured logs
+
+The Nest console logger writes JSON to standard output and standard error. Look up `message.requestId` using the server-generated `X-Request-Id` response header. HTTP completion records include the route template, method, status and duration in milliseconds. The middleware excludes raw URLs, headers and bodies. Unexpected HTTP exceptions return a generic 500 and emit a correlated error record without the original exception.
+
+Use `message.eventId` to correlate Outbox publication, scheduled retries, lost leases and worker outcomes. A worker attempt failure can still be retried. The dispatcher stores a generic publication error instead of raw driver text. Redis and BullMQ retain their own operational state separately from application logs.
+
 ## Reliability considerations
 
 Use `GET /api/health/live` for process liveness and `GET /api/health` for readiness. Both responses disable caching. The readiness probes run concurrently with two-second deadlines. Concurrent callers share an outstanding probe. A timed-out probe remains unavailable until the underlying operation settles, limiting work queued at the database or Redis driver. The PostgreSQL probe checks table visibility without reading customer data. Schema comparison during integration testing checks migration drift separately.

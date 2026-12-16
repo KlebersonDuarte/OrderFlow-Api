@@ -12,14 +12,14 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       url: configService.getOrThrow<string>('REDIS_URL'),
     });
 
-    this.client.on('error', (error: Error) => {
-      this.logger.error(`Redis connection error: ${error.message}`);
+    this.client.on('error', () => {
+      this.logger.error({ event: 'redis.connection_error' });
     });
   }
 
   async onModuleInit(): Promise<void> {
     await this.client.connect();
-    this.logger.log('Redis connection established');
+    this.logger.log({ event: 'redis.connected' });
   }
 
   async onModuleDestroy(): Promise<void> {
