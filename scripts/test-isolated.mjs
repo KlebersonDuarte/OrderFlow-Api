@@ -9,7 +9,8 @@ const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);
 const verify = args[0] === '--verify';
 const load = args[0] === '--load';
-if ((verify || load) && (!process.env.npm_execpath || args.length !== 1)) {
+const backup = args[0] === '--backup';
+if ((verify || load || backup) && (!process.env.npm_execpath || args.length !== 1)) {
   throw new Error('Use npm scripts without filters or npm run test:isolated -- <filter>.');
 }
 
@@ -80,6 +81,10 @@ try {
   if (verify) cli('prisma', 'validate');
   cli('prisma', 'generate');
   cli('prisma', 'migrate', 'deploy');
+  if (backup) {
+    const { testBackup } = await import('./test-backup.mjs');
+    env.DATABASE_URL = await testBackup(project, env.DATABASE_URL);
+  }
   cli(
     'prisma',
     'migrate',
@@ -105,7 +110,7 @@ try {
     ]) {
       run(process.execPath, [env.npm_execpath, 'run', script]);
     }
-  } else {
+  } else if (!backup) {
     cli('vitest', 'run', '--config', 'vitest.integration.config.mts', ...args);
   }
 } finally {
