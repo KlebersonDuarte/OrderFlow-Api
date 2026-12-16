@@ -97,7 +97,7 @@ try {
   cli('prisma', 'migrate', 'deploy');
   if (backup) {
     const { testBackup } = await import('./test-backup.mjs');
-    env.DATABASE_URL = await testBackup(project, env.DATABASE_URL);
+    env.DATABASE_URL = await testBackup(project, env);
   }
   cli(
     'prisma',
@@ -137,5 +137,5 @@ try {
     cli('vitest', 'run', '--config', 'vitest.integration.config.mts', ...args);
   }
 } finally {
-  compose('down', '--volumes');
+  compose('--profile', 'backup', 'down', '--volumes', ...(backup ? ['--rmi', 'local'] : []));
 }

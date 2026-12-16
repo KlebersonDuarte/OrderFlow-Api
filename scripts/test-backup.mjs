@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
 import console from 'node:console';
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { URL } from 'node:url';
 import { Client } from 'pg';
 import { postgresTools } from './postgres-tools.mjs';
+import { scheduledBackup } from './scheduled-backup.mjs';
 
 const tables = [
   'users',
@@ -28,7 +38,48 @@ async function snapshot(client) {
   return data;
 }
 
-export async function testBackup(project, connectionString) {
+async function rehearseSchedule(project, env, root, original) {
+  const service = scheduledBackup({
+    project,
+    root,
+    environment: { ...env, BACKUP_INTERVAL_SECONDS: '5' },
+  });
+  const files = () => readdirSync(service.archives).filter((name) => name.endsWith('.dump.age'));
+  service.start();
+  try {
+    const deadline = Date.now() + 20000;
+    while (files().length < 2 && Date.now() < deadline) await delay(250);
+    assert.ok(files().length >= 2, 'Expected two scheduled backups');
+  } finally {
+    service.stop();
+  }
+  const [name] = files();
+  const file = join(service.archives, name);
+  const bytes = readFileSync(file);
+  assert.ok(bytes.toString('ascii', 0, 21).startsWith('age-encryption.org/v1'));
+  const restored = new URL(env.DATABASE_URL);
+  restored.pathname = '/' + service.restore(name);
+  const target = new Client({ connectionString: restored.href });
+  try {
+    await target.connect();
+    assert.deepEqual(await snapshot(target), original);
+  } finally {
+    await target.end();
+  }
+  bytes[bytes.length - 1] ^= 1;
+  writeFileSync(file, bytes);
+  assert.throws(() => service.restore(name), /Archive authentication failed/);
+  assert.throws(() => service.restore('../' + name), /archive filename/);
+  const key = join(root, '.secrets/identity/orderflow.agekey');
+  renameSync(key, key + '.offline');
+  assert.throws(() => service.start(), /Missing backup identity/);
+  renameSync(key + '.offline', key);
+  assert.ok(readdirSync(service.archives).every((file) => file.endsWith('.dump.age')));
+  console.log('PASS two encrypted snapshots, restore of all eight tables and tamper rejection');
+}
+
+export async function testBackup(project, env) {
+  const connectionString = env.DATABASE_URL;
   const directory = mkdtempSync(join(tmpdir(), 'orderflow-test-'));
   const { backup, restore } = postgresTools(directory, project);
   const source = new Client({ connectionString });
@@ -52,6 +103,7 @@ export async function testBackup(project, connectionString) {
       FROM orders o JOIN outbox_events e ON e.aggregate_id=o.id;
     `);
     const original = await snapshot(source);
+    await rehearseSchedule(project, env, directory, original);
     const file = await backup();
     await source.query("UPDATE orders SET description = 'after backup'");
     const target = new URL(connectionString);
