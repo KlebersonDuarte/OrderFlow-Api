@@ -8,20 +8,24 @@
 - **Redis** provides the backing store for BullMQ and the Redis infrastructure connection.
 - **BullMQ** transports asynchronous notification jobs from the dispatcher to the worker.
 
-The current application includes the persistence model and messaging infrastructure. Authentication and Orders HTTP/application use cases are not implemented yet. The Outbox append operation is designed to be called by a future domain use case inside the same Prisma transaction that writes the order.
+## Internal order creation
+
+`CreateOrderService.execute(userId, input)` accepts an optional description and a non-empty list of items. A trusted caller provides the user ID separately and supplies each product name, positive integer quantity and positive unit price as a decimal string with up to two fractional digits. The service calculates the total using Prisma Decimal and rejects values outside NUMERIC(12,2).
+
+There is no public order endpoint. An HTTP integration will need authenticated ownership and a trusted price source.
 
 ## Transactional Outbox
 
 The Outbox prevents the database write and event record from becoming separate operations.
 
-The intended write boundary is:
+### Order transaction
 
 1. Start a Prisma interactive transaction.
-2. Persist the business change (for example, an order and its items).
-3. Call `OutboxService.append(transaction, input)` using that same transaction client.
-4. Commit both records together.
+2. Verify the user is active and persist the pending order and its items.
+3. Call `OutboxService.append(transaction, input)` with that same client to record `ORDER_CREATED` for the order with `{ userId, orderId }`.
+4. Commit the order, items and event together.
 
-If the transaction rolls back, neither the business record nor its Outbox event is committed. The current integration tests insert Outbox rows directly to exercise the dispatcher; wiring the service into an Orders use case is a subsequent product feature.
+Integration tests verify rollback both when PostgreSQL rejects the event insert and when an error occurs after insertion but before commit. A successful transaction leaves a pending event for the dispatcher. The order service never publishes directly to Redis.
 
 ## Dispatcher and publication
 

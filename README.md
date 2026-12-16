@@ -9,13 +9,14 @@ Implemented in the current branch:
 - NestJS application foundation, environment validation and Swagger.
 - Prisma schema and migrations for users, orders, order items, notifications and outbox events.
 - PostgreSQL as the source of truth.
+- Internal order creation with decimal totals and atomic persistence of orders, items and `ORDER_CREATED` events.
 - Redis connection infrastructure and BullMQ notification queue.
 - Transactional Outbox append service, polling dispatcher, row reservation with `FOR UPDATE SKIP LOCKED`, leases and publication retries.
 - Notification worker with database-level idempotency through the unique `Notification.sourceEventId` constraint.
 - Health endpoint and automated unit, HTTP E2E and infrastructure integration tests.
 - GitHub Actions pipeline for lint, tests, migrations and production build.
 
-**Scope note:** the database models for users and orders are present, but the user-facing authentication and Orders REST use cases are not implemented yet. The Outbox flow is validated through integration tests; it is ready to be called from a future order-creation transaction.
+`CreateOrderService.execute(userId, input)` takes an active user ID and item prices from a trusted internal caller. Authentication, Orders REST endpoints and notification queries are still pending.
 
 ## Technology stack
 
@@ -112,15 +113,14 @@ npm run test:e2e
 
 ### Infrastructure integration tests
 
-Start PostgreSQL and Redis first, apply migrations, then run:
+Use dedicated test instances of PostgreSQL and Redis. Set `DATABASE_URL` and `REDIS_URL` to those instances before running the commands below. The dispatcher can claim any eligible event and the worker can consume any pending notification in the configured queue.
 
 ```powershell
-docker compose up -d
 npx prisma migrate deploy
 npm run test:integration
 ```
 
-The integration suite verifies health checks, Outbox dispatcher concurrency against PostgreSQL, and real BullMQ worker processing/idempotency against Redis and PostgreSQL.
+The integration suite verifies health checks, dispatcher concurrency, order creation and rollback, and real BullMQ processing and replay. To run just the order flow, use `npm run test:integration -- test/create-order.integration-spec.ts` in the same isolated environment.
 
 ### Lint and build
 
@@ -157,6 +157,7 @@ src/
   health/                  Health endpoint
   infrastructure/redis/   Redis connection module and service
   modules/messaging/      Outbox, dispatcher, producer and notification worker
+  modules/orders/         Internal order creation
 prisma/
   migrations/             Committed database migrations
   schema.prisma           Relational data model
