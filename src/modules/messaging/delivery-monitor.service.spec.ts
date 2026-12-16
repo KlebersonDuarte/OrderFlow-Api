@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DeliveryMonitor } from './delivery-monitor.service';
+import { AlertWebhook } from './alert-webhook.service';
 import { MessagingOperationsService } from './messaging-operations.service';
 
 function setup(enabled = true, interval = 1000) {
@@ -12,18 +13,26 @@ function setup(enabled = true, interval = 1000) {
     OUTBOX_DISPATCHER_ENABLED: enabled,
     MESSAGING_MONITOR_INTERVAL_MS: interval,
   });
-  const monitor = new DeliveryMonitor(operations as unknown as MessagingOperationsService, config);
-  return { monitor, ...operations, warn, log };
+  const webhook = new AlertWebhook(new ConfigService({ NODE_ENV: 'test' }));
+  const publish = vi.spyOn(webhook, 'publish').mockResolvedValue(undefined);
+  const monitor = new DeliveryMonitor(
+    operations as unknown as MessagingOperationsService,
+    config,
+    webhook,
+  );
+  return { monitor, ...operations, warn, log, publish };
 }
 
 describe('Delivery monitor', () => {
   afterEach(() => vi.useRealTimers());
   it('deduplicates alerts, preserves them on failure and resolves after a good sample', async () => {
-    const { monitor, overview, warn, log } = setup();
+    const { monitor, overview, warn, log, publish } = setup();
     overview.mockResolvedValue({ alerts: ['QUEUE_PAUSED'] });
     await monitor.check();
     await monitor.check();
     expect(warn).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith('QUEUE_PAUSED', 'opened');
     overview.mockRejectedValueOnce(new Error('private text'));
     await monitor.check();
     expect(warn).toHaveBeenCalledWith({ event: 'messaging.alert_opened', code: 'MONITOR_FAILED' });
@@ -32,6 +41,7 @@ describe('Delivery monitor', () => {
     await monitor.check();
     for (const code of ['QUEUE_PAUSED', 'MONITOR_FAILED']) {
       expect(log).toHaveBeenCalledWith({ event: 'messaging.alert_resolved', code });
+      expect(publish).toHaveBeenCalledWith(code, 'resolved');
     }
   });
 

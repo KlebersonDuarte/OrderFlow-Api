@@ -180,7 +180,11 @@ Use an active ADMIN session for the following routes. Failure lists support `pag
 
 Investigate the cause before retrying. Check dependency readiness, dispatcher configuration, queue pause state and worker logs. Send a single POST without a body to the affected stage. HTTP 202 acknowledges scheduling. Check the queue again and look for a notification creation or duplicate log. A missing record returns 404 and an incompatible state returns 409. Expired leases are recovered by the dispatcher. Jobs without a valid matching event ID require separate investigation.
 
-Counts reflect the state when queried. Completed jobs expire according to BullMQ retention. The overview also reports current `alerts`. The background monitor emits JSON records on state changes. Route `messaging.alert_opened` and `messaging.alert_resolved` from your log collector to the appropriate on-call destination. Monitor `/api/health` independently to detect a stopped process.
+Counts reflect the state when queried. Completed jobs expire according to BullMQ retention. The overview also reports current `alerts`. The background monitor emits JSON records on state changes. Monitor `/api/health` independently to detect a stopped process.
+
+To enable external alerts, inject `ALERT_WEBHOOK_URL` as a secret in the API environment or the ignored local `.env` and restart the API. Use a trusted HTTPS receiver accepting JSON POSTs. Do not put credentials in the URL user-info field. Redirects are rejected. The sender stays disabled if the URL is blank or `NODE_ENV=test`.
+
+The receiver gets `id`, `service` (`orderflow-api`), `code`, `state` (`opened` or `resolved`) and an ISO timestamp. Deduplicate by the `Idempotency-Key` header, which matches `id`. The sender tries up to three times on network errors, 408, 429 and 5xx responses, with a three-second timeout per attempt. Exhaustion emits `messaging.webhook_failed` without exposing the destination or response. Delivery is best effort per API process. While sending, only the latest pending state per code is retained. Pending alerts do not survive restarts.
 
 | Alert code | Check |
 | --- | --- |

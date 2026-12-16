@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MessagingOperationsService } from './messaging-operations.service';
+import { AlertWebhook } from './alert-webhook.service';
 
 @Injectable()
 export class DeliveryMonitor implements OnModuleInit, OnModuleDestroy {
@@ -12,6 +13,7 @@ export class DeliveryMonitor implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly operations: MessagingOperationsService,
     private readonly config: ConfigService,
+    private readonly webhook: AlertWebhook,
   ) {}
 
   onModuleInit() {
@@ -45,6 +47,7 @@ export class DeliveryMonitor implements OnModuleInit, OnModuleDestroy {
         if (!alerts.includes(code)) {
           this.active.delete(code);
           this.logger.log({ event: 'messaging.alert_resolved', code });
+          void this.webhook.publish(code, 'resolved');
         }
       }
     } catch {
@@ -58,5 +61,6 @@ export class DeliveryMonitor implements OnModuleInit, OnModuleDestroy {
     if (this.active.has(code)) return;
     this.active.add(code);
     this.logger.warn({ event: 'messaging.alert_opened', code });
+    void this.webhook.publish(code, 'opened');
   }
 }

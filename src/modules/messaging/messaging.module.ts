@@ -11,6 +11,7 @@ import { AuthModule } from '../auth/auth.module';
 import { MessagingOperationsController } from './messaging-operations.controller';
 import { MessagingOperationsService } from './messaging-operations.service';
 import { DeliveryMonitor } from './delivery-monitor.service';
+import { AlertWebhook } from './alert-webhook.service';
 
 function parseRedisConnection(redisUrl: string) {
   const parsedUrl = new URL(redisUrl);
@@ -54,6 +55,7 @@ function parseRedisConnection(redisUrl: string) {
   controllers: [MessagingOperationsController],
   providers: [
     DeliveryMonitor,
+    AlertWebhook,
     MessagingOperationsService,
     MessagingService,
     OutboxService,
