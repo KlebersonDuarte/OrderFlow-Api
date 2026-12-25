@@ -319,3 +319,7 @@ test/                     HTTP and integration tests
 docs/                     Architecture notes
 .github/workflows/        Continuous integration
 ```
+
+## License
+
+The code is available under the [Apache License 2.0](LICENSE). You may use, change and share it, as long as you keep the license and the [credit to the author](NOTICE).
