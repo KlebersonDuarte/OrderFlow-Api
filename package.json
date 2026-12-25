@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Order management API built with NestJS, Prisma, PostgreSQL, Redis and BullMQ.",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=22.22.3"
   },
